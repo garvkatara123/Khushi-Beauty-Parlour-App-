@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="54">
+        <!-- Elegant beauty crown / parlour emblem -->
+        <!-- Center Lotus / Tiara petal -->
+        <path
+            android:fillColor="#FFE082"
+            android:pathData="M54,26 C57,34 64,42 64,52 C64,62 57,68 54,72 C51,68 44,62 44,52 C44,42 51,34 54,26 Z" />
+        <!-- Left flourishing petal -->
+        <path
+            android:fillColor="#FFD54F"
+            android:pathData="M54,72 C49,70 34,64 34,48 C34,39 42,35 45,39 C44,44 46,50 50,55 C52,58 54,66 54,72 Z" />
+        <!-- Right flourishing petal -->
+        <path
+            android:fillColor="#FFD54F"
+            android:pathData="M54,72 C59,70 74,64 74,48 C74,39 66,35 63,39 C64,44 62,50 58,55 C56,58 54,66 54,72 Z" />
+        <!-- Outer left wing flourish -->
+        <path
+            android:fillColor="#FFCA28"
+            android:pathData="M50,75 C42,72 26,65 26,51 C26,42 32,40 35,44 C33,52 38,62 50,75 Z" />
+        <!-- Outer right wing flourish -->
+        <path
+            android:fillColor="#FFCA28"
+            android:pathData="M58,75 C66,72 82,65 82,51 C82,42 76,40 73,44 C75,52 70,62 58,75 Z" />
+        <!-- Base pedestal pearl accent -->
+        <path
+            android:fillColor="#FFF9C4"
+            android:pathData="M54,74 C57,74 59,76 59,79 C59,82 57,84 54,84 C51,84 49,82 49,79 C49,76 51,74 54,74 Z" />
+        <!-- Top star sparkle -->
+        <path
+            android:fillColor="#FFF9C4"
+            android:pathData="M54,20 L55.5,24 L59.5,25.5 L55.5,27 L54,31 L52.5,27 L48.5,25.5 L52.5,24 Z" />
+    </group>
+</vector>

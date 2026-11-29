@@ -1,0 +1,556 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized salon administrator record provisioned out-of-band.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID of admin." },
+        "email": { "type": "string", "format": "email", "description": "Admin email address." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Customer master record keyed by distinct customer primary key CUST_<uid>.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID owning this customer record." },
+        "customerKey": { "type": "string", "description": "Distinct primary key for customer (e.g. CUST_<uid>)." },
+        "numericId": { "type": "integer", "description": "Domain numeric customer ID." },
+        "fullName": { "type": "string", "description": "Customer full name." },
+        "phone": { "type": "string", "description": "Customer mobile number." },
+        "email": { "type": "string", "description": "Customer email address." },
+        "address": { "type": "string", "description": "Customer address." },
+        "gender": { "type": "string", "description": "Customer gender." },
+        "dateOfBirth": { "type": "string", "description": "Customer DOB." },
+        "accountStatus": { "type": "string", "description": "ACTIVE or GUEST." },
+        "authorizedEmails": { "type": "array", "description": "Verified lowercase admin emails allowed to view customer profile (max 20)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": [
+        "userId",
+        "customerKey",
+        "numericId",
+        "fullName",
+        "phone",
+        "email",
+        "address",
+        "gender",
+        "dateOfBirth",
+        "accountStatus",
+        "authorizedEmails",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffProfile": {
+      "title": "StaffProfile",
+      "description": "Parlour stylist/staff record keyed by distinct staff primary key STAFF_<numericId>.",
+      "type": "object",
+      "properties": {
+        "staffKey": { "type": "string", "description": "Distinct primary key for staff (e.g. STAFF_1)." },
+        "numericId": { "type": "integer", "description": "Domain numeric staff ID." },
+        "fullName": { "type": "string", "description": "Staff full name." },
+        "email": { "type": "string", "description": "Staff Google email for real-time cross-device booking sync." },
+        "phone": { "type": "string", "description": "Staff mobile phone." },
+        "specialization": { "type": "string", "description": "Beauty specialization." },
+        "experienceYears": { "type": "integer", "description": "Years of salon experience." },
+        "gender": { "type": "string", "description": "Staff gender." },
+        "isApproved": { "type": "boolean", "description": "Whether staff account is active/enabled." },
+        "isAvailable": { "type": "boolean", "description": "Whether staff is currently on duty." },
+        "rating": { "type": "number", "description": "Stylist rating out of 5.0." },
+        "reviewsCount": { "type": "integer", "description": "Total reviews count." },
+        "staffUid": { "type": "string", "description": "Optional Firebase Auth UID of staff member." },
+        "salonId": { "type": "integer", "description": "Salon tenant ID." },
+        "createdByUid": { "type": "string", "description": "Admin UID who created this staff record." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": [
+        "staffKey",
+        "numericId",
+        "fullName",
+        "email",
+        "phone",
+        "specialization",
+        "experienceYears",
+        "gender",
+        "isApproved",
+        "isAvailable",
+        "rating",
+        "reviewsCount",
+        "staffUid",
+        "salonId",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Service": {
+      "title": "Service",
+      "description": "Khushi Beauty Parlour catalogue service item keyed by SRV_<numericId>.",
+      "type": "object",
+      "properties": {
+        "serviceKey": { "type": "string", "description": "Distinct primary key for service (e.g. SRV_101)." },
+        "numericId": { "type": "integer", "description": "Numeric domain service identifier." },
+        "name": { "type": "string", "description": "Display name of the beauty service." },
+        "category": { "type": "string", "description": "Service category (Hair Care, Facial, Makeup, Mehndi, Nails, Skin Care, Spa)." },
+        "description": { "type": "string", "description": "Service overview shown in details." },
+        "durationMinutes": { "type": "integer", "description": "Service duration in minutes." },
+        "price": { "type": "number", "description": "Selling price in INR." },
+        "originalPrice": { "type": "number", "description": "Original MRP in INR." },
+        "rating": { "type": "number", "description": "Customer rating out of 5.0." },
+        "reviewsCount": { "type": "integer", "description": "Number of customer reviews." },
+        "imageUrl": { "type": "string", "description": "Optional remote image URL." },
+        "eligibleStaffIds": { "type": "array", "description": "Numeric IDs of eligible stylists (max 20)." },
+        "isPopular": { "type": "boolean", "description": "Whether displayed in popular section." },
+        "isTrending": { "type": "boolean", "description": "Whether marked trending." },
+        "isActive": { "type": "boolean", "description": "True for active customer-facing services." },
+        "inclusions": { "type": "array", "description": "Included steps/products (max 20)." },
+        "salonId": { "type": "integer", "description": "Salon tenant ID (1 for Khushi Beauty Parlour)." },
+        "imageRes": { "type": "integer", "description": "Local bundled drawable index/fallback." },
+        "createdByUid": { "type": "string", "description": "UID of admin who created this service." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "name",
+        "category",
+        "description",
+        "durationMinutes",
+        "price",
+        "originalPrice",
+        "rating",
+        "reviewsCount",
+        "eligibleStaffIds",
+        "isPopular",
+        "isTrending",
+        "isActive",
+        "inclusions",
+        "salonId",
+        "imageRes",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Customer appointment keyed by BOOK_<numericId>_<rand> linking customerKey, staffKey, and serviceKey with real-time cross-device sync.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase UID of the booking owner." },
+        "bookingKey": { "type": "string", "description": "Distinct primary key for booking." },
+        "customerKey": { "type": "string", "description": "Foreign key referencing /customers/{customerId}." },
+        "staffKey": { "type": "string", "description": "Foreign key referencing /staff/{staffId}." },
+        "serviceKey": { "type": "string", "description": "Foreign key referencing /services/{serviceId}." },
+        "staffEmail": { "type": "string", "description": "Lowercase Google email of assigned stylist for live sync." },
+        "authorizedEmails": { "type": "array", "description": "Lowercase verified emails of Admin, Super Admin, and assigned Staff allowed to view/update this booking in real time (max 20)." },
+        "numericId": { "type": "integer", "description": "Numeric domain booking identifier." },
+        "bookingRef": { "type": "string", "description": "Human-readable booking code (e.g., KB-1501)." },
+        "customerId": { "type": "integer", "description": "Numeric customer ID." },
+        "customerName": { "type": "string", "description": "Customer display name (PII)." },
+        "customerPhone": { "type": "string", "description": "Customer contact phone (PII)." },
+        "serviceId": { "type": "integer", "description": "Primary service numeric ID." },
+        "serviceName": { "type": "string", "description": "Booked service summary." },
+        "serviceDurationMinutes": { "type": "integer", "description": "Total duration in minutes." },
+        "staffId": { "type": "integer", "description": "Assigned stylist numeric ID." },
+        "staffName": { "type": "string", "description": "Assigned stylist full name." },
+        "staffUid": { "type": "string", "description": "Optional Firebase UID of assigned stylist." },
+        "date": { "type": "string", "description": "Appointment date (yyyy-MM-dd)." },
+        "timeSlot": { "type": "string", "description": "Appointment slot time (e.g., 10:00 AM)." },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "CANCELLED"],
+          "description": "Booking lifecycle status."
+        },
+        "amount": { "type": "number", "description": "Final booking amount in INR." },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["UPI", "CARD", "NET_BANKING", "CASH"],
+          "description": "Selected payment method."
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["PENDING", "PAID", "FAILED", "REFUNDED"],
+          "description": "Payment status."
+        },
+        "notes": { "type": "string", "description": "Promo info and special instructions." },
+        "createdAtLabel": { "type": "string", "description": "Formatted timestamp label." },
+        "salonId": { "type": "integer", "description": "Salon tenant ID." },
+        "salonName": { "type": "string", "description": "Parlour display name." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "numericId",
+        "bookingRef",
+        "customerId",
+        "customerName",
+        "customerPhone",
+        "serviceId",
+        "serviceName",
+        "serviceDurationMinutes",
+        "staffId",
+        "staffName",
+        "staffUid",
+        "date",
+        "timeSlot",
+        "status",
+        "amount",
+        "paymentMethod",
+        "paymentStatus",
+        "notes",
+        "createdAtLabel",
+        "salonId",
+        "salonName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BookingReview": {
+      "title": "BookingReview",
+      "description": "Customer review keyed by REV_<bookingId> submitted after booking completion.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Customer Firebase Auth UID." },
+        "reviewKey": { "type": "string", "description": "Distinct primary key for review (e.g. REV_505)." },
+        "numericId": { "type": "integer", "description": "Domain numeric review ID." },
+        "bookingId": { "type": "integer", "description": "Foreign numeric booking ID." },
+        "bookingRef": { "type": "string", "description": "Booking reference code." },
+        "customerKey": { "type": "string", "description": "Foreign key to customer record." },
+        "staffKey": { "type": "string", "description": "Foreign key to staff record." },
+        "customerName": { "type": "string", "description": "Customer display name." },
+        "serviceName": { "type": "string", "description": "Reviewed service name." },
+        "staffName": { "type": "string", "description": "Reviewed stylist name." },
+        "rating": { "type": "integer", "description": "Rating from 1 to 5 stars." },
+        "tags": { "type": "array", "description": "Selected review tags (max 10)." },
+        "comment": { "type": "string", "description": "Optional customer review comment." },
+        "authorizedEmails": { "type": "array", "description": "Admin/Staff emails allowed to read this review live (max 20)." },
+        "createdAtLabel": { "type": "string", "description": "Formatted timestamp label." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": [
+        "userId",
+        "reviewKey",
+        "numericId",
+        "bookingId",
+        "bookingRef",
+        "customerName",
+        "serviceName",
+        "staffName",
+        "rating",
+        "tags",
+        "comment",
+        "authorizedEmails",
+        "createdAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OfferCoupon": {
+      "title": "OfferCoupon",
+      "description": "Promotional discount coupon keyed by OFFER_<numericId>.",
+      "type": "object",
+      "properties": {
+        "offerKey": { "type": "string", "description": "Distinct primary key for offer (e.g. OFFER_301)." },
+        "numericId": { "type": "integer", "description": "Domain numeric offer ID." },
+        "code": { "type": "string", "description": "Uppercase promo code (e.g. GLOW10)." },
+        "title": { "type": "string", "description": "Display offer headline." },
+        "discountPercent": { "type": "integer", "description": "Discount percentage (1-90)." },
+        "category": { "type": "string", "description": "Applicable category or All." },
+        "validTill": { "type": "string", "description": "Expiry display string." },
+        "minSpend": { "type": "number", "description": "Minimum cart amount in INR." },
+        "description": { "type": "string", "description": "Offer details." },
+        "isActive": { "type": "boolean", "description": "True when live for customers." },
+        "createdByUid": { "type": "string", "description": "Super Admin UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": [
+        "offerKey",
+        "numericId",
+        "code",
+        "title",
+        "discountPercent",
+        "category",
+        "validTill",
+        "minSpend",
+        "description",
+        "isActive",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ParlourSettingsDoc": {
+      "title": "ParlourSettingsDoc",
+      "description": "Shared parlour configuration & delegated admin email list keyed by parlour_main (never stores PINs).",
+      "type": "object",
+      "properties": {
+        "parlourName": { "type": "string", "description": "Parlour display name." },
+        "businessHours": { "type": "string", "description": "Operating hours." },
+        "whatsappNumber": { "type": "string", "description": "Contact phone / WhatsApp." },
+        "simpleAdminName": { "type": "string", "description": "Display name for Simple Admin (Mummy)." },
+        "isSimpleAdminEnabled": { "type": "boolean", "description": "Whether Simple Admin view is active." },
+        "allowAdminCancelBooking": { "type": "boolean", "description": "Whether Simple Admin may cancel bookings." },
+        "allowAdminCollectPayment": { "type": "boolean", "description": "Whether Simple Admin may mark payments paid." },
+        "adminEmails": { "type": "array", "description": "Verified lowercase Google emails of delegated Admins (e.g., Mummy's Gmail, max 10)." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": [
+        "parlourName",
+        "businessHours",
+        "whatsappNumber",
+        "simpleAdminName",
+        "isSimpleAdminEnabled",
+        "allowAdminCancelBooking",
+        "allowAdminCollectPayment",
+        "adminEmails",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only audit trail recording bookings, status changes, price edits, and staff assignments.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase UID of the actor recording the log." },
+        "numericId": { "type": "integer", "description": "Numeric domain audit log identifier." },
+        "actionType": { "type": "string", "description": "Action category code (e.g., BOOKING_CREATED)." },
+        "actorRole": { "type": "string", "description": "Role or name of actor." },
+        "title": { "type": "string", "description": "Short summary of event." },
+        "details": { "type": "string", "description": "Detailed description of event." },
+        "timestampLabel": { "type": "string", "description": "Formatted display timestamp." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "numericId",
+        "actionType",
+        "actorRole",
+        "title",
+        "details",
+        "timestampLabel",
+        "createdAt"
+      ]
+    },
+    "ShopProduct": {
+      "title": "ShopProduct",
+      "description": "Cosmetics shop item synced in real time for customer browsing and owner inventory control.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "integer", "description": "Numeric domain product identifier." },
+        "name": { "type": "string", "description": "Display product title." },
+        "category": { "type": "string", "description": "Category (Skincare, Makeup, Hair Care, Bridal Kits)." },
+        "description": { "type": "string", "description": "Short product description." },
+        "sizeLabel": { "type": "string", "description": "Pack size or weight label (e.g., 50 ml)." },
+        "price": { "type": "number", "description": "Selling price in INR." },
+        "originalPrice": { "type": "number", "description": "Original MRP in INR." },
+        "inStock": { "type": "boolean", "description": "True when available for purchase." },
+        "isBestseller": { "type": "boolean", "description": "Whether highlighted as a bestseller." },
+        "isActive": { "type": "boolean", "description": "True for active shop products." },
+        "imageUrl": { "type": "string", "description": "Optional remote image URL." },
+        "imageRes": { "type": "integer", "description": "Local bundled drawable index/fallback." },
+        "createdByUid": { "type": "string", "description": "UID of admin who created this product." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "numericId",
+        "name",
+        "category",
+        "description",
+        "sizeLabel",
+        "price",
+        "originalPrice",
+        "inStock",
+        "isBestseller",
+        "isActive",
+        "imageUrl",
+        "imageRes",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShopOrder": {
+      "title": "ShopOrder",
+      "description": "Customer cosmetics shop order with Pick Up at Parlour or Local Delivery fulfillment.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase UID of customer placing the order." },
+        "numericId": { "type": "integer", "description": "Numeric domain order identifier." },
+        "orderRef": { "type": "string", "description": "Human-readable order code (e.g., KSO-2401)." },
+        "customerId": { "type": "integer", "description": "Numeric customer ID." },
+        "customerName": { "type": "string", "description": "Customer display name (PII)." },
+        "customerPhone": { "type": "string", "description": "Customer contact phone (PII)." },
+        "itemsSummary": { "type": "string", "description": "Purchased product items summary." },
+        "itemCount": { "type": "integer", "description": "Total quantity of products in order." },
+        "totalAmount": { "type": "number", "description": "Final order amount in INR." },
+        "fulfillmentMethod": {
+          "type": "string",
+          "enum": ["PICKUP", "LOCAL_DELIVERY"],
+          "description": "Fulfillment selection."
+        },
+        "deliveryAddress": { "type": "string", "description": "Local delivery address if applicable." },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["UPI", "CASH", "CARD", "NET_BANKING", "PAY_ON_DELIVERY"],
+          "description": "Selected payment method."
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["PENDING", "PAID", "FAILED", "REFUNDED"],
+          "description": "Order payment status."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PLACED", "CONFIRMED", "READY_FOR_PICKUP", "OUT_FOR_DELIVERY", "COMPLETED", "CANCELLED"],
+          "description": "Order fulfillment status."
+        },
+        "createdAtLabel": { "type": "string", "description": "Formatted timestamp label." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "numericId",
+        "orderRef",
+        "customerId",
+        "customerName",
+        "customerPhone",
+        "itemsSummary",
+        "itemCount",
+        "totalAmount",
+        "fulfillmentMethod",
+        "deliveryAddress",
+        "paymentMethod",
+        "paymentStatus",
+        "status",
+        "createdAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffRequest": {
+      "title": "StaffRequest",
+      "description": "Pending staff onboarding request with generated 6-digit Admin verification OTP.",
+      "type": "object",
+      "properties": {
+        "requestedByUid": { "type": "string", "description": "Firebase Auth UID of the requester." },
+        "numericId": { "type": "integer", "description": "Numeric domain request identifier." },
+        "fullName": { "type": "string", "description": "Staff applicant full name." },
+        "phone": { "type": "string", "description": "Staff 10-digit/E164 phone number." },
+        "passwordHash": { "type": "string", "description": "SHA-256 hash of staff password." },
+        "adminOtp": { "type": "string", "description": "Generated 6-digit OTP displayed on Admin dashboard." },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "VERIFIED", "REJECTED"],
+          "description": "Verification status."
+        },
+        "createdAtLabel": { "type": "string", "description": "Formatted timestamp label." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "requestedByUid",
+        "numericId",
+        "fullName",
+        "phone",
+        "passwordHash",
+        "adminOtp",
+        "status",
+        "createdAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffUser": {
+      "title": "StaffUser",
+      "description": "Verified parlour staff credentials record unlocked after 6-digit Admin OTP confirmation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID associated with the staff record." },
+        "numericId": { "type": "integer", "description": "Numeric domain staff user identifier." },
+        "fullName": { "type": "string", "description": "Verified staff full name." },
+        "phone": { "type": "string", "description": "Staff login phone number." },
+        "passwordHash": { "type": "string", "description": "SHA-256 hash of staff password." },
+        "verified": { "type": "boolean", "description": "True after Admin 6-digit OTP verification." },
+        "specialization": { "type": "string", "description": "Staff beauty specialization." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "numericId",
+        "fullName",
+        "phone",
+        "passwordHash",
+        "verified",
+        "specialization",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Read-only admin membership records."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/CustomerProfile" },
+      "description": "Customer profiles keyed by CUST_<uid>."
+    },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffProfile" },
+      "description": "Active parlour staff profiles keyed by STAFF_<numericId>."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/Service" },
+      "description": "Parlour services catalogue collection synced via real-time snapshots."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Customer, staff, and owner appointment collection keyed by BOOK_<id> synced live across devices."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/BookingReview" },
+      "description": "Completed booking customer reviews keyed by REV_<bookingId>."
+    },
+    "/offers/{offerId}": {
+      "schema": { "$ref": "#/entities/OfferCoupon" },
+      "description": "Promotional offer coupons keyed by OFFER_<numericId> synced live to Home banner."
+    },
+    "/parlourSettings/{settingsId}": {
+      "schema": { "$ref": "#/entities/ParlourSettingsDoc" },
+      "description": "Parlour settings & delegated admin email configuration keyed by parlour_main."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only operational audit logs collection."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/ShopProduct" },
+      "description": "Cosmetics shop catalogue collection with public read for active products."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/ShopOrder" },
+      "description": "Customer cosmetics orders synced across customer and admin."
+    },
+    "/staffRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/StaffRequest" },
+      "description": "Pending staff onboarding requests with 6-digit Admin OTP."
+    },
+    "/staffUsers/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffUser" },
+      "description": "Verified staff login credentials after Admin OTP verification."
+    }
+  }
+}

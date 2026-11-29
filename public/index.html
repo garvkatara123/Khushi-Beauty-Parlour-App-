@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Khushi Beauty Parlour</title>
+  <meta name="description" content="Book bridal makeup, facials, hair care, mehndi, and spa appointments at Khushi Beauty Parlour." />
+  <meta name="theme-color" content="#FF2A5F" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Khushi Beauty Parlour" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <style>
+    :root {
+      --coral-pink: #FF2A5F;
+      --cream-bg: #FFF9FA;
+      --text-dark: #1E1A1D;
+      --text-muted: #6E6468;
+      --border-rose: #FFD4DE;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--cream-bg);
+      color: var(--text-dark);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 16px 32px;
+    }
+    .shell {
+      width: 100%;
+      max-width: 412px;
+      background: #fff;
+      border: 1px solid var(--border-rose);
+      border-radius: 24px;
+      padding: 24px 20px;
+      box-shadow: 0 8px 24px rgba(255, 42, 95, 0.08);
+      text-align: center;
+    }
+    .logo {
+      width: 84px;
+      height: 84px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid var(--coral-pink);
+      margin-bottom: 14px;
+    }
+    h1 { font-size: 22px; color: var(--coral-pink); margin-bottom: 6px; }
+    p { font-size: 14px; color: var(--text-muted); line-height: 1.5; margin-bottom: 16px; }
+    .meta {
+      background: var(--cream-bg);
+      border: 1px solid var(--border-rose);
+      border-radius: 14px;
+      padding: 12px 14px;
+      font-size: 13px;
+      text-align: left;
+      margin-bottom: 16px;
+    }
+    .meta div { margin-bottom: 6px; }
+    .meta div:last-child { margin-bottom: 0; }
+    .cta {
+      display: inline-block;
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 14px;
+      background: var(--coral-pink);
+      color: #fff;
+      font-weight: 700;
+      font-size: 14px;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+    }
+    #install-btn { display: none; margin-top: 10px; background: #1E1A1D; }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <img class="logo" src="/icons/icon-192.png" alt="Khushi Beauty Parlour Logo" />
+    <h1>Khushi Beauty Parlour</h1>
+    <p>Luxury bridal makeup, facials, hair styling, mehndi art, and spa care.</p>
+    <div class="meta">
+      <div><strong>Hours:</strong> 10:00 AM – 8:00 PM Daily</div>
+      <div><strong>Call / WhatsApp:</strong> +91 94104 48040</div>
+      <div><strong>Promo Code:</strong> GLOW10 (10% OFF)</div>
+    </div>
+    <a class="cta" href="https://wa.me/919410448040?text=Hi%20Khushi%20Beauty%20Parlour,%20I%20would%20like%20to%20book%20an%20appointment." target="_blank" rel="noopener">Book via WhatsApp</a>
+    <button id="install-btn" class="cta" type="button">Install Khushi Beauty Parlour App</button>
+  </main>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      });
+    }
+    let deferredPrompt;
+    const installBtn = document.getElementById('install-btn');
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      installBtn.style.display = 'inline-block';
+    });
+    installBtn.addEventListener('click', async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      installBtn.style.display = 'none';
+    });
+  </script>
+</body>
+</html>

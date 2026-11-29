@@ -1,0 +1,6 @@
+{
+  "name": "Khushi Beauty Parlour",
+  "description": "Beauty parlour booking and business management system for Khushi Beauty Parlour.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
