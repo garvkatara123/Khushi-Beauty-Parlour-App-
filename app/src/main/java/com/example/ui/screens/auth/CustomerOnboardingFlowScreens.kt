@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
@@ -57,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.data.firebase.attemptAutoSignIn
 import com.example.data.firebase.findActivity
 import com.example.data.firebase.onGoogleSignInClicked
 import com.example.data.firebase.sendPhoneOtpCode
@@ -94,7 +97,11 @@ import com.example.ui.theme.RoseContainer
 import com.example.ui.theme.RoseGoldSecondary
 import com.example.ui.theme.RosePrimary
 import com.example.ui.viewmodel.ParlourViewModel
+import com.google.firebase.Firebase
 import com.google.firebase.auth.PhoneAuthProvider
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * [1. Login] — Phone OTP Login Screen for Khushi Beauty Parlour.
@@ -309,9 +316,16 @@ fun CustomerOtpLoginScreen(
                                     },
                                     onAutoVerified = { _ ->
                                         isSendingOtp = false
-                                        val isReturning = viewModel.hasRegisteredCustomer(digits)
-                                        if (isReturning) {
+                                        val isCompleteReturning = viewModel.hasCompleteCustomerProfileForPhone(digits)
+                                        if (isCompleteReturning) {
                                             viewModel.loginVerifiedPhoneCustomer(digits)
+                                            attemptAutoSignIn(
+                                                context = context,
+                                                credentialManager = credentialManager,
+                                                onAuthSuccess = {},
+                                                onUnauthenticated = {},
+                                                scope = coroutineScope
+                                            )
                                             onGoogleLoginComplete(false)
                                         } else {
                                             viewModel.setPendingOtpSession(digits, "", null)
@@ -380,8 +394,13 @@ fun CustomerOtpLoginScreen(
                                     context = context,
                                     credentialManager = credentialManager,
                                     onAuthSuccess = {
-                                        isGoogleSigningIn = false
-                                        onGoogleLoginComplete(false)
+                                        coroutineScope.launch {
+                                            // Allow attachFirestore a brief moment to merge existing cloud profile
+                                            delay(350)
+                                            isGoogleSigningIn = false
+                                            val isComplete = viewModel.isCurrentCustomerProfileComplete()
+                                            onGoogleLoginComplete(!isComplete)
+                                        }
                                     },
                                     onAuthError = { msg ->
                                         isGoogleSigningIn = false
@@ -478,6 +497,7 @@ fun OtpVerifyScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val phone by viewModel.pendingLoginPhone.collectAsState()
     val verificationId by viewModel.pendingOtpVerificationId.collectAsState()
@@ -680,9 +700,16 @@ fun OtpVerifyScreen(
                                     onSuccess = { _ ->
                                         isVerifying = false
                                         viewModel.clearPendingOtpSession()
-                                        val isReturning = viewModel.hasRegisteredCustomer(phone)
-                                        if (isReturning) {
+                                        val isCompleteReturning = viewModel.hasCompleteCustomerProfileForPhone(phone)
+                                        if (isCompleteReturning) {
                                             viewModel.loginVerifiedPhoneCustomer(phone)
+                                            attemptAutoSignIn(
+                                                context = context,
+                                                credentialManager = credentialManager,
+                                                onAuthSuccess = {},
+                                                onUnauthenticated = {},
+                                                scope = coroutineScope
+                                            )
                                             onReturningUser()
                                         } else {
                                             onFirstTimeUser()
@@ -734,9 +761,16 @@ fun OtpVerifyScreen(
                                         },
                                         onAutoVerified = { _ ->
                                             isResending = false
-                                            val isReturning = viewModel.hasRegisteredCustomer(phone)
-                                            if (isReturning) {
+                                            val isCompleteReturning = viewModel.hasCompleteCustomerProfileForPhone(phone)
+                                            if (isCompleteReturning) {
                                                 viewModel.loginVerifiedPhoneCustomer(phone)
+                                                attemptAutoSignIn(
+                                                    context = context,
+                                                    credentialManager = credentialManager,
+                                                    onAuthSuccess = {},
+                                                    onUnauthenticated = {},
+                                                    scope = coroutineScope
+                                                )
                                                 onReturningUser()
                                             } else {
                                                 onFirstTimeUser()
@@ -785,8 +819,10 @@ fun OtpVerifyScreen(
 }
 
 /**
- * [3. Naam daalo] — Shown ONLY for first-time customers after OTP Verify.
- * Saves customer profile and transitions straight to [4. HOME].
+ * [3. Complete Your Profile] — Shown for first-time customers or returning accounts missing
+ * compulsory Name, 10-Digit Mobile Number, or Email.
+ * Saves all 3 fields durably and activates Live Cloud Sync automatically so users don't
+ * have to reconnect repeatedly.
  */
 @Composable
 fun EnterNameScreen(
@@ -794,9 +830,59 @@ fun EnterNameScreen(
     onNameSaved: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val phone by viewModel.pendingLoginPhone.collectAsState()
-    var fullNameInput by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val pendingPhone by viewModel.pendingLoginPhone.collectAsState()
+    val currentCustomer by viewModel.currentCustomer.collectAsState()
+    val cloudEmail by viewModel.cloudUserEmail.collectAsState()
+
+    val initialName = remember {
+        currentCustomer?.fullName
+            ?.takeIf { it.isNotBlank() && !it.equals("Guest", ignoreCase = true) && !it.equals("Khushi Customer", ignoreCase = true) }
+            ?: Firebase.auth.currentUser?.displayName.orEmpty()
+    }
+    val initialPhone = remember {
+        pendingPhone.ifBlank { currentCustomer?.phone.orEmpty() }
+            .filter { it.isDigit() }
+            .takeLast(10)
+    }
+    val initialEmail = remember {
+        currentCustomer?.email?.takeIf { viewModel.isValidCustomerEmail(it) }
+            ?: cloudEmail?.takeIf { viewModel.isValidCustomerEmail(it) }
+            ?: Firebase.auth.currentUser?.email?.takeIf { viewModel.isValidCustomerEmail(it) }
+            ?: ""
+    }
+
+    var fullNameInput by remember { mutableStateOf(initialName) }
+    var phoneInput by remember { mutableStateOf(initialPhone) }
+    var emailInput by remember { mutableStateOf(initialEmail) }
+    var isSyncingCloud by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    // Keep pre-filled values synced if cloud profile finishes loading while user is on this screen
+    LaunchedEffect(currentCustomer, cloudEmail, pendingPhone) {
+        if (fullNameInput.isBlank()) {
+            val loadedName = currentCustomer?.fullName
+                ?.takeIf { it.isNotBlank() && !it.equals("Guest", ignoreCase = true) && !it.equals("Khushi Customer", ignoreCase = true) }
+                ?: Firebase.auth.currentUser?.displayName.orEmpty()
+            if (loadedName.isNotBlank()) fullNameInput = loadedName
+        }
+        if (phoneInput.isBlank()) {
+            val loadedPhone = pendingPhone.ifBlank { currentCustomer?.phone.orEmpty() }
+                .filter { it.isDigit() }
+                .takeLast(10)
+            if (loadedPhone.isNotBlank()) phoneInput = loadedPhone
+        }
+        if (emailInput.isBlank()) {
+            val loadedEmail = currentCustomer?.email?.takeIf { viewModel.isValidCustomerEmail(it) }
+                ?: cloudEmail?.takeIf { viewModel.isValidCustomerEmail(it) }
+                ?: Firebase.auth.currentUser?.email?.takeIf { viewModel.isValidCustomerEmail(it) }
+                ?: ""
+            if (loadedEmail.isNotBlank()) emailInput = loadedEmail
+        }
+    }
 
     LuxurySalonBackground(
         modifier = modifier
@@ -833,10 +919,10 @@ fun EnterNameScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = "Welcome to Khushi Parlour!",
+                text = "Complete Your Profile",
                 fontFamily = FontFamily.Serif,
                 fontSize = 23.sp,
                 fontWeight = FontWeight.Bold,
@@ -845,14 +931,14 @@ fun EnterNameScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Pehli baar aayi hain — apna naam daalo takki hum aapka swagat kar sakein.",
-                fontSize = 13.5.sp,
+                text = "Apna Naam, Mobile Number aur Email daalo — teeno details compulsory hain aur Live Cloud Sync automatic chalu rahega.",
+                fontSize = 13.sp,
                 color = Color(0xFF6B6366),
                 textAlign = TextAlign.Center,
-                lineHeight = 19.sp
+                lineHeight = 18.sp
             )
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             Card(
                 shape = RoundedCornerShape(24.dp),
@@ -863,20 +949,11 @@ fun EnterNameScreen(
             ) {
                 Column(modifier = Modifier.padding(22.dp)) {
                     Text(
-                        text = "Apna Naam Daalo",
-                        fontSize = 16.sp,
+                        text = "Customer Details (All Compulsory *)",
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF1E1A1D)
                     )
-                    if (phone.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Verified mobile: +91 $phone",
-                            fontSize = 12.sp,
-                            color = Color(0xFF2E7D32),
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -886,7 +963,7 @@ fun EnterNameScreen(
                             fullNameInput = it
                             errorMessage = null
                         },
-                        label = { Text("Your Full Name") },
+                        label = { Text("Full Name *") },
                         placeholder = { Text("e.g. Priya Sharma") },
                         leadingIcon = {
                             Icon(
@@ -907,48 +984,180 @@ fun EnterNameScreen(
                             .testTag("enter_name_input")
                     )
 
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    OutlinedTextField(
+                        value = phoneInput,
+                        onValueChange = { raw ->
+                            phoneInput = raw.filter { it.isDigit() }.take(10)
+                            errorMessage = null
+                        },
+                        label = { Text("10-Digit Mobile Number *") },
+                        placeholder = { Text("9876543210") },
+                        prefix = {
+                            Text(
+                                text = "+91 ",
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1E1A1D)
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Phone,
+                                contentDescription = null,
+                                tint = RosePrimary
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = RosePrimary,
+                            unfocusedBorderColor = Color(0xFFD9CCD0)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("enter_phone_input")
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    OutlinedTextField(
+                        value = emailInput,
+                        onValueChange = {
+                            emailInput = it
+                            errorMessage = null
+                        },
+                        label = { Text("Email Address *") },
+                        placeholder = { Text("e.g. priya@gmail.com") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Email,
+                                contentDescription = null,
+                                tint = RosePrimary
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = RosePrimary,
+                            unfocusedBorderColor = Color(0xFFD9CCD0)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("enter_email_input")
+                    )
+
                     if (!errorMessage.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = errorMessage.orEmpty(),
                             color = Color(0xFFC62828),
-                            fontSize = 12.5.sp
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    Button(
-                        onClick = {
-                            val trimmed = fullNameInput.trim()
-                            if (trimmed.length < 2) {
-                                errorMessage = "Please enter your name (at least 2 letters)."
-                                return@Button
-                            }
-                            viewModel.completeFirstTimeCustomerName(phone, trimmed)
-                            onNameSaved()
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = RosePrimary,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .testTag("enter_name_continue_button")
-                    ) {
-                        Text(
-                            text = "Continue to Home",
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    if (isSyncingCloud) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = RosePrimary,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Activating automatic Live Cloud Sync...",
+                                fontSize = 12.5.sp,
+                                color = Color(0xFF6B6366)
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                val cleanName = fullNameInput.trim()
+                                val cleanPhone = phoneInput.filter { it.isDigit() }
+                                val cleanEmail = emailInput.trim()
+
+                                if (cleanName.length < 2) {
+                                    errorMessage = "Please enter your full name (at least 2 letters)."
+                                    return@Button
+                                }
+                                if (cleanPhone.length != 10) {
+                                    errorMessage = "Please enter a valid 10-digit mobile number."
+                                    return@Button
+                                }
+                                if (!viewModel.isValidCustomerEmail(cleanEmail)) {
+                                    errorMessage = "Please enter a valid email address (e.g. name@gmail.com)."
+                                    return@Button
+                                }
+
+                                viewModel.completeFirstTimeCustomerName(cleanPhone, cleanName, cleanEmail)
+
+                                if (Firebase.auth.currentUser != null) {
+                                    onNameSaved()
+                                } else {
+                                    // Activate Live Cloud Sync automatically once so customer never has to tap Sync again
+                                    isSyncingCloud = true
+                                    attemptAutoSignIn(
+                                        context = context,
+                                        credentialManager = credentialManager,
+                                        onAuthSuccess = {
+                                            isSyncingCloud = false
+                                            onNameSaved()
+                                        },
+                                        onUnauthenticated = {
+                                            onGoogleSignInClicked(
+                                                context = context,
+                                                credentialManager = credentialManager,
+                                                onAuthSuccess = {
+                                                    isSyncingCloud = false
+                                                    onNameSaved()
+                                                },
+                                                onAuthError = {
+                                                    isSyncingCloud = false
+                                                    onNameSaved()
+                                                },
+                                                onAuthCancelled = {
+                                                    isSyncingCloud = false
+                                                    onNameSaved()
+                                                },
+                                                scope = coroutineScope
+                                            )
+                                        },
+                                        scope = coroutineScope
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RosePrimary,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("enter_name_continue_button")
+                        ) {
+                            Text(
+                                text = "Save Profile & Continue",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

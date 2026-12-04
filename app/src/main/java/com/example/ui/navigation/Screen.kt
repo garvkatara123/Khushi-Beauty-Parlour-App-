@@ -17,6 +17,9 @@ sealed class Screen(val route: String) {
     data object CustomerProfile : Screen("customer_profile")     // Profile
     data object ProfileEdit : Screen("profile_edit")             // [10. Profile Edit]
     data object ReviewBooking : Screen("review_booking")         // [11. Review]
+    data object CustomerNotifications : Screen("customer_notifications") // Notifications & Reminders
+    data object AboutParlour : Screen("about_parlour")           // About Parlour (Admin-updated)
+    data object ParlourGallery : Screen("parlour_gallery")       // Parlour Gallery (Admin-uploaded images)
 
     // Role Views (4 Views total: Customer, Staff, Admin Simple, Super Admin)
     data object StaffDashboard : Screen("staff_dashboard")       // View 2: Staff

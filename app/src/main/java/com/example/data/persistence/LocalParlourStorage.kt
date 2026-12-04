@@ -3,6 +3,8 @@ package com.example.data.persistence
 import android.content.Context
 import com.example.domain.model.AuditLogEntry
 import com.example.domain.model.Booking
+import com.example.domain.model.GalleryPhoto
+import com.example.domain.model.NotificationItem
 import com.example.domain.model.OfferCoupon
 import com.example.domain.model.ParlourSettings
 import com.example.domain.model.ServiceItem
@@ -90,6 +92,12 @@ class LocalParlourStorage(private val store: ParlourKeyValueStore) {
     )
     private val customersAdapter: JsonAdapter<List<com.example.domain.model.Customer>> = moshi.adapter(
         Types.newParameterizedType(List::class.java, com.example.domain.model.Customer::class.java)
+    )
+    private val notificationsAdapter: JsonAdapter<List<NotificationItem>> = moshi.adapter(
+        Types.newParameterizedType(List::class.java, NotificationItem::class.java)
+    )
+    private val galleryPhotosAdapter: JsonAdapter<List<GalleryPhoto>> = moshi.adapter(
+        Types.newParameterizedType(List::class.java, GalleryPhoto::class.java)
     )
 
     fun saveBookings(bookings: List<Booking>) {
@@ -182,6 +190,10 @@ class LocalParlourStorage(private val store: ParlourKeyValueStore) {
         reviewsAdapter.fromJson(json)
     }.getOrNull()
 
+    private val customerAdapter: JsonAdapter<com.example.domain.model.Customer> = moshi.adapter(
+        com.example.domain.model.Customer::class.java
+    )
+
     fun saveCustomers(customers: List<com.example.domain.model.Customer>) {
         runCatching { store.putString(KEY_CUSTOMERS, customersAdapter.toJson(customers)) }
     }
@@ -189,6 +201,19 @@ class LocalParlourStorage(private val store: ParlourKeyValueStore) {
     fun loadCustomers(): List<com.example.domain.model.Customer>? = runCatching {
         val json = store.getString(KEY_CUSTOMERS) ?: return null
         customersAdapter.fromJson(json)
+    }.getOrNull()
+
+    fun saveActiveCustomerProfile(customer: com.example.domain.model.Customer?) {
+        if (customer == null || customer.accountStatus == "GUEST") {
+            store.remove(KEY_ACTIVE_CUSTOMER_PROFILE)
+        } else {
+            runCatching { store.putString(KEY_ACTIVE_CUSTOMER_PROFILE, customerAdapter.toJson(customer)) }
+        }
+    }
+
+    fun loadActiveCustomerProfile(): com.example.domain.model.Customer? = runCatching {
+        val json = store.getString(KEY_ACTIVE_CUSTOMER_PROFILE) ?: return null
+        customerAdapter.fromJson(json)
     }.getOrNull()
 
     fun saveActiveCustomerPhone(phone: String?) {
@@ -200,6 +225,42 @@ class LocalParlourStorage(private val store: ParlourKeyValueStore) {
     }
 
     fun loadActiveCustomerPhone(): String? = store.getString(KEY_ACTIVE_CUSTOMER_PHONE)
+
+    fun saveNotifications(items: List<NotificationItem>) {
+        runCatching { store.putString(KEY_NOTIFICATIONS, notificationsAdapter.toJson(items)) }
+    }
+
+    fun loadNotifications(): List<NotificationItem>? = runCatching {
+        val json = store.getString(KEY_NOTIFICATIONS) ?: return null
+        notificationsAdapter.fromJson(json)
+    }.getOrNull()
+
+    fun saveGalleryPhotos(photos: List<GalleryPhoto>) {
+        runCatching { store.putString(KEY_GALLERY_PHOTOS, galleryPhotosAdapter.toJson(photos)) }
+    }
+
+    fun loadGalleryPhotos(): List<GalleryPhoto>? = runCatching {
+        val json = store.getString(KEY_GALLERY_PHOTOS) ?: return null
+        galleryPhotosAdapter.fromJson(json)
+    }.getOrNull()
+
+    fun saveConnectedCloudEmail(email: String?) {
+        val clean = email?.trim()?.lowercase()
+        if (clean.isNullOrBlank()) {
+            store.remove(KEY_CONNECTED_CLOUD_EMAIL)
+        } else {
+            store.putString(KEY_CONNECTED_CLOUD_EMAIL, clean)
+        }
+    }
+
+    fun loadConnectedCloudEmail(): String? = store.getString(KEY_CONNECTED_CLOUD_EMAIL)
+
+    fun saveNotificationPromptCompleted(completed: Boolean) {
+        store.putString(KEY_NOTIFICATION_PROMPT_DONE, if (completed) "true" else "false")
+    }
+
+    fun isNotificationPromptCompleted(): Boolean =
+        store.getString(KEY_NOTIFICATION_PROMPT_DONE) == "true"
 
     companion object {
         const val KEY_BOOKINGS = "khushi_bookings_v1"
@@ -214,5 +275,10 @@ class LocalParlourStorage(private val store: ParlourKeyValueStore) {
         const val KEY_REVIEWS = "khushi_reviews_v1"
         const val KEY_CUSTOMERS = "khushi_customers_v1"
         const val KEY_ACTIVE_CUSTOMER_PHONE = "khushi_active_customer_phone_v1"
+        const val KEY_ACTIVE_CUSTOMER_PROFILE = "khushi_active_customer_profile_v1"
+        const val KEY_NOTIFICATIONS = "khushi_notifications_v1"
+        const val KEY_GALLERY_PHOTOS = "khushi_gallery_photos_v1"
+        const val KEY_CONNECTED_CLOUD_EMAIL = "khushi_connected_cloud_email_v1"
+        const val KEY_NOTIFICATION_PROMPT_DONE = "khushi_notif_prompt_done_v1"
     }
 }

@@ -3,7 +3,11 @@ package com.example.ui.screens.customer
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,9 +42,16 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Money
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Spa
@@ -75,22 +86,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.model.Booking
 import com.example.domain.model.BookingStatus
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PaymentStatus
+import com.example.domain.model.parseBookingNotesMetadata
+import com.example.notifications.ParlourNotificationHelper
 import com.example.ui.components.CloudSyncBanner
 import com.example.ui.components.LuxurySalonBackground
 import com.example.ui.components.SlideActionBar
+import com.example.ui.screens.admin.compressPhotoUriToBase64
+import com.example.ui.screens.admin.decodeBase64ToImageBitmap
 import com.example.ui.theme.HotPinkAccent
 import com.example.ui.theme.RoseContainer
 import com.example.ui.theme.RoseGoldBorder
@@ -123,6 +141,7 @@ fun BookingSummaryScreen(
     val selectedStaffId by viewModel.selectedStaffId.collectAsState()
     val staffList by viewModel.staffList.collectAsState()
     val notes by viewModel.customerNotes.collectAsState()
+    val serviceAddress by viewModel.serviceAddress.collectAsState()
     val promoCodeInput by viewModel.promoCodeInput.collectAsState()
     val appliedPromoCode by viewModel.appliedPromoCode.collectAsState()
     val promoFeedback by viewModel.promoFeedback.collectAsState()
@@ -130,10 +149,19 @@ fun BookingSummaryScreen(
     val selectedPaymentMethod by viewModel.selectedPaymentMethod.collectAsState()
     val bookingState by viewModel.bookingUiState.collectAsState()
 
+    val isMehndiBooking = viewModel.isMehndiBooking(servicesToBook)
+    var localAddressError by remember { mutableStateOf<String?>(null) }
+
     val chosenStaffName = remember(selectedStaffId, staffList) {
         staffList.firstOrNull { it.id == selectedStaffId }?.fullName ?: "Any Available Stylist"
     }
     val activeOffers = remember(offerCoupons) { offerCoupons.filter { it.isActive } }
+
+    LaunchedEffect(isMehndiBooking) {
+        if (isMehndiBooking) {
+            viewModel.prefillServiceAddressFromProfile()
+        }
+    }
 
     LaunchedEffect(bookingState) {
         if (bookingState is BookingUiState.Success) {
@@ -143,9 +171,12 @@ fun BookingSummaryScreen(
 
     val subtotal = servicesToBook.sumOf { it.price }
     val totalDuration = servicesToBook.sumOf { it.durationMinutes }
-    val discountPct = viewModel.getAppliedDiscountPercent()
-    val discountAmt = viewModel.calculateDiscountAmount(subtotal)
+    val appliedOffer = viewModel.getAppliedOffer(appliedPromoCode, offerCoupons)
+    val discountPct = viewModel.getAppliedDiscountPercent(appliedPromoCode, offerCoupons)
+    val discountAmt = viewModel.calculateDiscountAmount(subtotal, appliedPromoCode, offerCoupons)
     val finalTotal = (subtotal - discountAmt).coerceAtLeast(0.0)
+    val isCurrentCodeApplied = !appliedPromoCode.isNullOrBlank() &&
+        promoCodeInput.trim().equals(appliedPromoCode, ignoreCase = true)
 
     LuxurySalonBackground(modifier = modifier) {
         Column(
@@ -264,6 +295,52 @@ fun BookingSummaryScreen(
                 }
             }
 
+            if (isMehndiBooking) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = SoftPinkCreamCard.copy(alpha = 0.98f)),
+                    border = BorderStroke(1.4.dp, HotPinkAccent.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.LocationOn, contentDescription = null, tint = HotPinkAccent, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Mehndi Service Address (Compulsory *)",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1E1A1D)
+                            )
+                        }
+                        OutlinedTextField(
+                            value = serviceAddress,
+                            onValueChange = {
+                                viewModel.setServiceAddress(it)
+                                localAddressError = null
+                            },
+                            label = { Text("Complete Home / Venue Address *") },
+                            placeholder = { Text("House No., Street, Landmark, City") },
+                            minLines = 2,
+                            maxLines = 3,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = HotPinkAccent,
+                                unfocusedBorderColor = RoseGoldBorder,
+                                focusedContainerColor = Color.White,
+                                unfocusedContainerColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("summary_mehndi_address_input")
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             // Promo Code Card
@@ -290,11 +367,29 @@ fun BookingSummaryScreen(
                                 FilterChip(
                                     selected = isApplied,
                                     onClick = { viewModel.applyPromoCode(offer.code) },
-                                    label = { Text("${offer.code} (${offer.discountPercent}% OFF)", fontSize = 11.5.sp) },
+                                    leadingIcon = if (isApplied) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = "Applied",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    label = {
+                                        Text(
+                                            text = if (isApplied) "${offer.code} • Applied" else "${offer.code} (${offer.discountPercent}% OFF)",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (isApplied) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = RosePrimary,
-                                        selectedLabelColor = Color.White
-                                    )
+                                        selectedContainerColor = Color(0xFF2E7D32),
+                                        selectedLabelColor = Color.White,
+                                        selectedLeadingIconColor = Color.White
+                                    ),
+                                    modifier = Modifier.testTag("summary_offer_chip_${offer.code}")
                                 )
                             }
                         }
@@ -318,35 +413,73 @@ fun BookingSummaryScreen(
                         )
                         Button(
                             onClick = { viewModel.applyPromoCode() },
-                            colors = ButtonDefaults.buttonColors(containerColor = RosePrimary),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isCurrentCodeApplied) Color(0xFF2E7D32) else RosePrimary,
+                                contentColor = Color.White
+                            ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .heightIn(min = 52.dp)
                                 .testTag("summary_apply_promo_button")
                         ) {
-                            Text("Apply", fontWeight = FontWeight.Bold)
+                            if (isCurrentCodeApplied) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Applied",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Applied", fontWeight = FontWeight.Bold)
+                            } else {
+                                Text("Apply", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
 
-                    promoFeedback?.let { (success, message) ->
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
+                    if (!appliedPromoCode.isNullOrBlank() && discountAmt > 0) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFE8F5E9),
+                            border = BorderStroke(1.dp, Color(0xFF81C784)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("summary_applied_offer_banner")
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "✓ ${appliedPromoCode} Applied • ₹${discountAmt.toInt()} OFF!",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF1B5E20)
+                                    )
+                                    Text(
+                                        text = appliedOffer?.title?.takeIf { it.isNotBlank() }
+                                            ?: "$discountPct% instant discount applied on total",
+                                        fontSize = 11.5.sp,
+                                        color = Color(0xFF2E7D32)
+                                    )
+                                }
+                                TextButton(onClick = { viewModel.removePromoCode() }) {
+                                    Text("Remove", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFC62828))
+                                }
+                            }
+                        }
+                    } else {
+                        promoFeedback?.let { (success, message) ->
+                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = message,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (success) Color(0xFF2E7D32) else Color(0xFFC62828),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.fillMaxWidth()
                             )
-                            if (appliedPromoCode != null) {
-                                TextButton(onClick = { viewModel.removePromoCode() }) {
-                                    Text("Remove", fontSize = 12.sp, color = Color(0xFF7A6D72))
-                                }
-                            }
                         }
                     }
                 }
@@ -421,26 +554,62 @@ fun BookingSummaryScreen(
                         Text("Services Subtotal", fontSize = 13.5.sp, color = Color(0xFF6B6366))
                         Text("₹${subtotal.toInt()}", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    if (discountAmt > 0) {
+                    if (discountAmt > 0 && !appliedPromoCode.isNullOrBlank()) {
                         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text("Offer Discount ($appliedPromoCode • $discountPct%)", fontSize = 13.5.sp, color = Color(0xFF2E7D32))
-                            Text("- ₹${discountAmt.toInt()}", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Offer Discount ($appliedPromoCode • $discountPct% OFF)",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF2E7D32)
+                                )
+                                appliedOffer?.title?.takeIf { it.isNotBlank() }?.let { title ->
+                                    Text(
+                                        text = title,
+                                        fontSize = 11.5.sp,
+                                        color = Color(0xFF388E3C)
+                                    )
+                                }
+                            }
+                            Text("- ₹${discountAmt.toInt()}", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF2E7D32))
                         }
                     }
                     HorizontalDivider(color = Color(0xFFF0E4E8))
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text("Total Payable", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF1E1A1D))
-                        Text("₹${finalTotal.toInt()}", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = RosePrimary)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (discountAmt > 0) {
+                                Text(
+                                    text = "₹${subtotal.toInt()}",
+                                    fontSize = 13.5.sp,
+                                    color = Color(0xFF8E8085),
+                                    textDecoration = TextDecoration.LineThrough
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text(
+                                text = "₹${finalTotal.toInt()}",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (discountAmt > 0) Color(0xFF2E7D32) else RosePrimary
+                            )
+                        }
                     }
                 }
             }
 
-            if (bookingState is BookingUiState.Error) {
+            val activeError = localAddressError ?: (bookingState as? BookingUiState.Error)?.message
+            if (!activeError.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = (bookingState as BookingUiState.Error).message,
+                    text = activeError,
                     color = Color(0xFFC62828),
                     fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -453,9 +622,21 @@ fun BookingSummaryScreen(
         SlideActionBar(
             leftSummaryText = "Total Payable",
             rightAmountText = "₹${finalTotal.toInt()}",
+            originalAmountText = if (discountAmt > 0) "₹${subtotal.toInt()}" else null,
+            savingsBadgeText = if (discountAmt > 0 && !appliedPromoCode.isNullOrBlank()) {
+                "✓ $appliedPromoCode • Saved ₹${discountAmt.toInt()}"
+            } else null,
             idlePrompt = "Slide to Confirm Booking  >>>",
             releasePrompt = "Release to Confirm ✓",
-            onSlideCompleted = { viewModel.confirmBooking() },
+            onSlideCompleted = {
+                val cleanMehndiAddress = viewModel.sanitizeCustomerAddress(serviceAddress)
+                if (isMehndiBooking && cleanMehndiAddress.length < 8) {
+                    localAddressError = "Mehndi booking ke liye apna complete address daalna compulsory hai."
+                } else {
+                    localAddressError = null
+                    viewModel.confirmBooking()
+                }
+            },
             isLoading = bookingState is BookingUiState.Loading,
             enabled = bookingState !is BookingUiState.Loading,
             includeNavBarsPadding = true,
@@ -573,17 +754,80 @@ fun BookingDetailScreen(
 
                     HorizontalDivider(color = Color(0xFFF3E6EA))
 
+                    val parsedNotes = remember(booking.notes) { parseBookingNotesMetadata(booking.notes) }
+
                     DetailRow(label = "Services", value = booking.serviceName)
                     DetailRow(label = "Date", value = booking.date)
                     DetailRow(label = "Time Slot", value = booking.timeSlot)
                     DetailRow(label = "Stylist", value = booking.staffName)
                     DetailRow(label = "Duration", value = "${booking.serviceDurationMinutes} mins")
+                    if (parsedNotes.mehndiAddress.isNotBlank()) {
+                        DetailRow(label = "Mehndi Address", value = parsedNotes.mehndiAddress)
+                    }
                     DetailRow(
                         label = "Payment",
                         value = "${booking.paymentMethod.name} (${booking.paymentStatus.name})"
                     )
-                    if (booking.notes.isNotBlank()) {
-                        DetailRow(label = "Notes", value = booking.notes)
+                    if (parsedNotes.customerNotes.isNotBlank()) {
+                        DetailRow(label = "Notes", value = parsedNotes.customerNotes)
+                    }
+
+                    if (parsedNotes.hasOfferDiscount) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFE8F5E9),
+                            border = BorderStroke(1.dp, Color(0xFF81C784)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_offer_discount_box")
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.LocalOffer,
+                                        contentDescription = null,
+                                        tint = Color(0xFF2E7D32),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Offer Discount Applied",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF1B5E20)
+                                    )
+                                }
+                                Text(
+                                    text = "Offer: ${parsedNotes.offerCodeAndTitle}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF2E7D32)
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (parsedNotes.originalAmount > 0) {
+                                            "Original Price: ₹${parsedNotes.originalAmount}"
+                                        } else {
+                                            "Discount Received"
+                                        },
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF2E7D32)
+                                    )
+                                    Text(
+                                        text = "Saved ₹${parsedNotes.discountAmount}",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF1B5E20)
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     HorizontalDivider(color = Color(0xFFF3E6EA))
@@ -594,7 +838,23 @@ fun BookingDetailScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Total Amount", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1E1A1D))
-                        Text("₹${booking.amount.toInt()}", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = RosePrimary)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (parsedNotes.originalAmount > booking.amount.toInt()) {
+                                Text(
+                                    text = "₹${parsedNotes.originalAmount}",
+                                    fontSize = 14.sp,
+                                    color = Color(0xFF8E8085),
+                                    textDecoration = TextDecoration.LineThrough
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text(
+                                text = "₹${booking.amount.toInt()}",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (parsedNotes.hasOfferDiscount) Color(0xFF2E7D32) else RosePrimary
+                            )
+                        }
                     }
                 }
             }
@@ -719,57 +979,109 @@ fun BookingDetailScreen(
                                     color = Color(0xFF1E1A1D)
                                 )
                             }
+                            val reviewPhotoBitmap = remember(existingReview.photoBase64) {
+                                decodeBase64ToImageBitmap(existingReview.photoBase64)
+                            }
+                            if (reviewPhotoBitmap != null) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Image(
+                                    bitmap = reviewPhotoBitmap,
+                                    contentDescription = "Customer review photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(170.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Contact Parlour Card
+            // Parlour Directions & Contact Card
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = SoftPinkCreamCard.copy(alpha = 0.96f)),
                 border = BorderStroke(1.2.dp, RoseGoldBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp)
                 ) {
-                    val cleanDial = parlourSettings.whatsappNumber.replace(" ", "").replace("-", "")
-                    val waDigits = cleanDial.filter { it.isDigit() }.ifBlank { "919410448040" }
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanDial")))
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                    ) {
-                        Icon(Icons.Default.Call, contentDescription = null, tint = RosePrimary, modifier = Modifier.size(16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = HotPinkAccent, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Call Parlour", color = RosePrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(parlourSettings.parlourName, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = Color(0xFF1E1A1D))
+                            Text(
+                                text = parlourSettings.parlourAddress.ifBlank { "Khushi Beauty Parlour, Hathras, Uttar Pradesh" },
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF6B5D62)
+                            )
+                        }
                     }
                     Button(
                         onClick = {
-                            val msg = Uri.encode("Hello Khushi Beauty Parlour! Regarding my booking ${booking.bookingRef} (${booking.serviceName}) on ${booking.date} at ${booking.timeSlot}.")
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waDigits?text=$msg")))
-                            }
+                            ParlourNotificationHelper.openParlourDirections(
+                                context = context,
+                                parlourName = parlourSettings.parlourName,
+                                parlourAddress = parlourSettings.parlourAddress,
+                                customMapsUrl = parlourSettings.parlourMapsUrl
+                            )
                         },
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8)),
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
+                            .testTag("detail_directions_button")
                     ) {
-                        Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("WhatsApp", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Get Directions to Parlour", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val cleanDial = parlourSettings.whatsappNumber.replace(" ", "").replace("-", "")
+                        val waDigits = cleanDial.filter { it.isDigit() }.ifBlank { "919410448040" }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanDial")))
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Default.Call, contentDescription = null, tint = RosePrimary, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Call Parlour", color = RosePrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                        Button(
+                            onClick = {
+                                val msg = Uri.encode("Hello Khushi Beauty Parlour! Regarding my booking ${booking.bookingRef} (${booking.serviceName}) on ${booking.date} at ${booking.timeSlot}.")
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waDigits?text=$msg")))
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("WhatsApp", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
                     }
                 }
             }
@@ -913,14 +1225,44 @@ fun ProfileEditScreen(
 ) {
     val context = LocalContext.current
     val customer by viewModel.currentCustomer.collectAsState()
+    val cloudEmail by viewModel.cloudUserEmail.collectAsState()
 
-    var fullName by remember(customer?.id) { mutableStateOf(customer?.fullName.orEmpty()) }
-    var phone by remember(customer?.id) { mutableStateOf(customer?.phone.orEmpty()) }
-    var email by remember(customer?.id) { mutableStateOf(customer?.email.orEmpty()) }
-    var address by remember(customer?.id) { mutableStateOf(customer?.address.orEmpty()) }
+    var fullName by remember(customer?.id) {
+        mutableStateOf(customer?.fullName.orEmpty())
+    }
+    var phone by remember(customer?.id) {
+        mutableStateOf(customer?.phone.orEmpty().filter { it.isDigit() }.takeLast(10))
+    }
+    var email by remember(customer?.id) {
+        mutableStateOf(
+            customer?.email?.takeIf { it.isNotBlank() }
+                ?: cloudEmail.orEmpty()
+        )
+    }
+    var address by remember(customer?.id) {
+        mutableStateOf(viewModel.sanitizeCustomerAddress(customer?.address.orEmpty()))
+    }
     var dob by remember(customer?.id) { mutableStateOf(customer?.dateOfBirth.orEmpty()) }
     var gender by remember(customer?.id) { mutableStateOf(customer?.gender?.ifBlank { "Female" } ?: "Female") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    // Keep fields populated if customer/cloud profile finishes syncing after screen opens
+    LaunchedEffect(customer, cloudEmail) {
+        if (fullName.isBlank() && !customer?.fullName.isNullOrBlank()) {
+            fullName = customer?.fullName.orEmpty()
+        }
+        if (phone.isBlank() && !customer?.phone.isNullOrBlank()) {
+            phone = customer?.phone.orEmpty().filter { it.isDigit() }.takeLast(10)
+        }
+        if (email.isBlank()) {
+            val loadedEmail = customer?.email?.takeIf { it.isNotBlank() } ?: cloudEmail.orEmpty()
+            if (loadedEmail.isNotBlank()) email = loadedEmail
+        }
+        if (address.isBlank()) {
+            val cleanAddr = viewModel.sanitizeCustomerAddress(customer?.address.orEmpty())
+            if (cleanAddr.isNotBlank()) address = cleanAddr
+        }
+    }
 
     LuxurySalonBackground(modifier = modifier) {
         Column(
@@ -962,10 +1304,19 @@ fun ProfileEditScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(18.dp)
                 ) {
+                    Text(
+                        text = "Name, Mobile Number aur Email teeno compulsory hain (*)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = HotPinkAccent
+                    )
                     OutlinedTextField(
                         value = fullName,
                         onValueChange = { fullName = it; errorMsg = null },
-                        label = { Text("Full Name") },
+                        label = { Text("Full Name *") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Person, contentDescription = null, tint = RosePrimary)
+                        },
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
@@ -975,8 +1326,15 @@ fun ProfileEditScreen(
                     )
                     OutlinedTextField(
                         value = phone,
-                        onValueChange = { phone = it; errorMsg = null },
-                        label = { Text("Mobile Number") },
+                        onValueChange = { raw ->
+                            phone = raw.filter { it.isDigit() }.take(10)
+                            errorMsg = null
+                        },
+                        label = { Text("10-Digit Mobile Number *") },
+                        prefix = { Text("+91 ", fontWeight = FontWeight.Bold) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Phone, contentDescription = null, tint = RosePrimary)
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
@@ -986,19 +1344,31 @@ fun ProfileEditScreen(
                     )
                     OutlinedTextField(
                         value = email,
-                        onValueChange = { email = it },
-                        label = { Text("Email (Optional)") },
+                        onValueChange = { email = it; errorMsg = null },
+                        label = { Text("Email Address *") },
+                        placeholder = { Text("e.g. priya@gmail.com") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Email, contentDescription = null, tint = RosePrimary)
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_edit_email_input")
                     )
                     OutlinedTextField(
                         value = address,
-                        onValueChange = { address = it },
-                        label = { Text("Address / Area") },
+                        onValueChange = { address = it; errorMsg = null },
+                        label = { Text("Home Address (Optional — compulsory for Mehndi)") },
+                        placeholder = { Text("House No., Colony, City") },
+                        leadingIcon = {
+                            Icon(Icons.Default.LocationOn, contentDescription = null, tint = RosePrimary)
+                        },
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_edit_address_input")
                     )
                     OutlinedTextField(
                         value = dob,
@@ -1024,30 +1394,45 @@ fun ProfileEditScreen(
                     }
 
                     if (!errorMsg.isNullOrBlank()) {
-                        Text(errorMsg.orEmpty(), color = Color(0xFFC62828), fontSize = 12.5.sp)
+                        Text(errorMsg.orEmpty(), color = Color(0xFFC62828), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Button(
                         onClick = {
-                            if (fullName.trim().length < 2) {
-                                errorMsg = "Please enter your full name."
+                            val cleanName = fullName.trim()
+                            val cleanPhone = phone.filter { it.isDigit() }
+                            val cleanEmail = email.trim()
+                            val cleanAddress = viewModel.sanitizeCustomerAddress(address)
+
+                            if (cleanName.length < 2) {
+                                errorMsg = "Please enter your full name (at least 2 letters)."
                                 return@Button
                             }
+                            if (cleanPhone.length != 10) {
+                                errorMsg = "Please enter a valid 10-digit mobile number."
+                                return@Button
+                            }
+                            if (!viewModel.isValidCustomerEmail(cleanEmail)) {
+                                errorMsg = "Please enter a valid email address (e.g. name@gmail.com)."
+                                return@Button
+                            }
+
+                            val formattedPhone = "+91 ${cleanPhone.substring(0, 5)} ${cleanPhone.substring(5)}"
                             val cust = customer
                             if (cust != null && cust.id > 0L) {
                                 viewModel.updateCustomerProfile(
                                     id = cust.id,
-                                    name = fullName.trim(),
-                                    email = email.trim(),
-                                    phone = phone.trim(),
-                                    address = address.trim(),
+                                    name = cleanName,
+                                    email = cleanEmail,
+                                    phone = formattedPhone,
+                                    address = cleanAddress,
                                     gender = gender,
                                     dob = dob.trim()
                                 )
                             } else {
-                                viewModel.completeFirstTimeCustomerName(phone, fullName.trim())
+                                viewModel.completeFirstTimeCustomerName(cleanPhone, cleanName, cleanEmail)
                             }
                             Toast.makeText(context, "Profile updated successfully!", Toast.LENGTH_SHORT).show()
                             onNavigateBack()
@@ -1081,6 +1466,7 @@ fun ReviewBookingScreen(
 ) {
     val context = LocalContext.current
     val bookings by viewModel.bookings.collectAsState()
+    val parlourSettings by viewModel.parlourSettings.collectAsState()
     val booking = remember(bookings, bookingId) {
         bookings.firstOrNull { it.id == bookingId }
     }
@@ -1088,7 +1474,23 @@ fun ReviewBookingScreen(
     var selectedRating by remember { mutableIntStateOf(5) }
     var selectedTags by remember { mutableStateOf(setOf("Great Results")) }
     var commentInput by remember { mutableStateOf("") }
+    var optionalPhotoBase64 by remember { mutableStateOf("") }
+    var showGoogleReviewPromptDialog by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val encoded = compressPhotoUriToBase64(context, uri)
+            if (!encoded.isNullOrBlank()) {
+                optionalPhotoBase64 = encoded
+                Toast.makeText(context, "Service photo attached!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Could not read selected photo.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val availableTags = listOf("Great Results", "Polite Staff", "Clean Parlour", "On Time", "Value for Money")
     val ratingLabels = mapOf(
@@ -1245,6 +1647,92 @@ fun ReviewBookingScreen(
                             .testTag("review_comment_input")
                     )
 
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Optional Service Photo Upload (Zero-Permission Android Photo Picker)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, RoseGoldBorder.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(12.dp)
+                        ) {
+                            Text(
+                                text = "Add Service Photo (Optional)",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1E1A1D)
+                            )
+                            Text(
+                                text = "Apne makeover, mehndi ya hairstyle ki photo review ke sath attach kar sakte hain.",
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF6B5D62)
+                            )
+                            val previewBitmap = remember(optionalPhotoBase64) {
+                                decodeBase64ToImageBitmap(optionalPhotoBase64)
+                            }
+                            if (previewBitmap != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(160.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                ) {
+                                    Image(
+                                        bitmap = previewBitmap,
+                                        contentDescription = "Selected review photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(0xCC000000),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(8.dp)
+                                            .size(36.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = { optionalPhotoBase64 = "" },
+                                            modifier = Modifier.testTag("review_remove_photo_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Remove photo",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.1.dp, HotPinkAccent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("review_add_photo_button")
+                            ) {
+                                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = HotPinkAccent, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (optionalPhotoBase64.isBlank()) "Attach Photo (Optional)" else "Change Photo",
+                                    color = HotPinkAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
                     if (!errorMsg.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(errorMsg.orEmpty(), color = Color(0xFFC62828), fontSize = 12.5.sp)
@@ -1258,12 +1746,20 @@ fun ReviewBookingScreen(
                                 bookingId = booking.id,
                                 rating = selectedRating,
                                 tags = selectedTags.toList(),
-                                comment = commentInput
+                                comment = commentInput,
+                                photoBase64 = optionalPhotoBase64
                             )
                             res.fold(
                                 onSuccess = {
                                     Toast.makeText(context, "Thank you for your review!", Toast.LENGTH_SHORT).show()
-                                    onNavigateBack()
+                                    val googleTarget = parlourSettings.googleReviewUrl.ifBlank {
+                                        parlourSettings.googleBusinessProfileUrl
+                                    }
+                                    if (parlourSettings.enableGoogleReviewPrompt && googleTarget.isNotBlank()) {
+                                        showGoogleReviewPromptDialog = true
+                                    } else {
+                                        onNavigateBack()
+                                    }
                                 },
                                 onFailure = { err ->
                                     errorMsg = err.message ?: "Could not submit review."
@@ -1285,5 +1781,51 @@ fun ReviewBookingScreen(
             }
         }
         }
+    }
+
+    if (showGoogleReviewPromptDialog) {
+        val googleUrl = parlourSettings.googleReviewUrl.ifBlank { parlourSettings.googleBusinessProfileUrl }
+        AlertDialog(
+            onDismissRequest = {
+                showGoogleReviewPromptDialog = false
+                onNavigateBack()
+            },
+            containerColor = Color.White,
+            title = {
+                Text("Thank You for Your Review! ★", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "Would you also like to share your review on ${parlourSettings.parlourName}'s Google Business Profile?",
+                    fontSize = 13.5.sp,
+                    color = Color(0xFF4A3D42)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        ParlourNotificationHelper.openExternalUrl(context, googleUrl)
+                        showGoogleReviewPromptDialog = false
+                        onNavigateBack()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8)),
+                    modifier = Modifier.testTag("post_google_review_button")
+                ) {
+                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Post on Google", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showGoogleReviewPromptDialog = false
+                        onNavigateBack()
+                    }
+                ) {
+                    Text("Done")
+                }
+            }
+        )
     }
 }

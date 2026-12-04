@@ -7,6 +7,7 @@ import com.example.domain.model.Booking
 import com.example.domain.model.BookingReview
 import com.example.domain.model.BookingStatus
 import com.example.domain.model.Customer
+import com.example.domain.model.GalleryPhoto
 import com.example.domain.model.OfferCoupon
 import com.example.domain.model.OrderStatus
 import com.example.domain.model.ParlourSettings
@@ -57,6 +58,7 @@ class FirestoreParlourDataSource(
     private val orderDocIdByNumericId = ConcurrentHashMap<Long, String>()
     private val staffRequestDocIdByNumericId = ConcurrentHashMap<Long, String>()
     private val staffUserDocIdByNumericId = ConcurrentHashMap<Long, String>()
+    private val galleryDocIdByNumericId = ConcurrentHashMap<Long, String>()
 
     internal fun requireUserId(): String {
         return auth.currentUser?.uid
@@ -170,6 +172,33 @@ class FirestoreParlourDataSource(
                         offerDocIdByNumericId[domain.id] = doc.id
                     }
                     docs.map { it.toDomain() }.sortedBy { it.id }
+                }
+                .catch { error ->
+                    if (currentUid != null) {
+                        logFlowErrorIfSignedIn(error, OperationType.LIST, path, currentUid)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeGalleryPhotos(): Flow<List<GalleryPhoto>> = flow {
+        val currentUid = auth.currentUser?.uid
+        val path = COLLECTION_GALLERY_PHOTOS
+        emitAll(
+            db.collection(COLLECTION_GALLERY_PHOTOS)
+                .whereEqualTo("isActive", true)
+                .snapshots()
+                .map { snapshot ->
+                    val docs = snapshot.toObjects(
+                        FirestoreGalleryPhotoDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                    docs.forEach { doc ->
+                        val domain = doc.toDomain()
+                        galleryDocIdByNumericId[domain.id] = doc.id
+                    }
+                    docs.map { it.toDomain() }.sortedByDescending { it.id }
                 }
                 .catch { error ->
                     if (currentUid != null) {
@@ -513,6 +542,23 @@ class FirestoreParlourDataSource(
     }
 
     // --- Customers CRUD (Primary Key: CUST_<uid>) ---
+
+    suspend fun getCustomerProfile(): Customer? {
+        val uid = auth.currentUser?.uid ?: return null
+        val docRef = db.collection(COLLECTION_CUSTOMERS).document("CUST_$uid")
+        return try {
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                snap.toObject(FirestoreCustomerDoc::class.java)?.toDomain()
+            } else {
+                null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     suspend fun upsertCustomerProfile(
         customer: Customer,
@@ -1046,6 +1092,66 @@ class FirestoreParlourDataSource(
         }
     }
 
+    // --- Parlour Work Gallery CRUD (Primary Key: GAL_<numericId>) ---
+
+    suspend fun upsertGalleryPhoto(photo: GalleryPhoto, auditLog: AuditLogEntry): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        val docId = photo.photoKey.ifBlank { galleryDocIdByNumericId[photo.id] ?: "GAL_${photo.id}" }
+        val photoRef = db.collection(COLLECTION_GALLERY_PHOTOS).document(docId)
+        val logRef = db.collection(COLLECTION_AUDIT_LOGS)
+            .document("LOG_${auditLog.id}_${UUID.randomUUID().toString().take(8)}")
+        val payload = mapOf(
+            "photoKey" to docId,
+            "numericId" to photo.id.coerceAtLeast(1L),
+            "title" to photo.title.ifBlank { "Client Makeover" }.take(120),
+            "category" to photo.category.ifBlank { "Bridal" }.take(50),
+            "caption" to photo.caption.take(400),
+            "imageBase64" to photo.imageBase64.take(350000),
+            "imageUrl" to photo.imageUrl.take(500),
+            "imageRes" to photo.imageRes.coerceAtLeast(0),
+            "uploadedBy" to photo.uploadedBy.ifBlank { "Khushi Beauty Parlour" }.take(100),
+            "uploadedAtLabel" to photo.uploadedAt.take(60),
+            "isActive" to photo.isActive,
+            "createdByUid" to uid,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        return try {
+            val batch = db.batch()
+            batch.set(photoRef, payload)
+            batch.set(logRef, buildAuditPayload(auditLog, uid))
+            batch.commit().await()
+            galleryDocIdByNumericId[photo.id] = docId
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, photoRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteGalleryPhoto(photoId: Long, auditLog: AuditLogEntry): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        val docId = galleryDocIdByNumericId[photoId] ?: "GAL_$photoId"
+        val photoRef = db.collection(COLLECTION_GALLERY_PHOTOS).document(docId)
+        val logRef = db.collection(COLLECTION_AUDIT_LOGS)
+            .document("LOG_${auditLog.id}_${UUID.randomUUID().toString().take(8)}")
+        return try {
+            val batch = db.batch()
+            batch.delete(photoRef)
+            batch.set(logRef, buildAuditPayload(auditLog, uid))
+            batch.commit().await()
+            galleryDocIdByNumericId.remove(photoId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, photoRef.path)
+            Result.failure(e)
+        }
+    }
+
     // --- Services CRUD + Audit (Primary Key: SRV_<numericId>) ---
 
     suspend fun addService(service: ServiceItem, auditLog: AuditLogEntry): Result<Unit> {
@@ -1340,6 +1446,8 @@ class FirestoreParlourDataSource(
             "allowAdminCancelBooking" to settings.allowAdminCancelBooking,
             "allowAdminCollectPayment" to settings.allowAdminCollectPayment,
             "adminEmails" to normalizedAdminEmails,
+            "aboutBio" to settings.aboutBio.take(600),
+            "parlourAddress" to settings.parlourAddress.take(250),
             "updatedAt" to FieldValue.serverTimestamp()
         )
     }
@@ -1618,5 +1726,6 @@ class FirestoreParlourDataSource(
         const val COLLECTION_ORDERS = "orders"
         const val COLLECTION_STAFF_REQUESTS = "staffRequests"
         const val COLLECTION_STAFF_USERS = "staffUsers"
+        const val COLLECTION_GALLERY_PHOTOS = "galleryPhotos"
     }
 }

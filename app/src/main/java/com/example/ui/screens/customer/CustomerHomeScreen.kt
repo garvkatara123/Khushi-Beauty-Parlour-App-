@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
@@ -94,6 +95,7 @@ fun CustomerHomeScreen(
     onNavigateToBookings: () -> Unit,
     onNavigateToProfile: () -> Unit,
     onNavigateToSlot: () -> Unit,
+    onNavigateToNotifications: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -101,7 +103,14 @@ fun CustomerHomeScreen(
     val services by viewModel.services.collectAsState()
     val selectedServices by viewModel.selectedServices.collectAsState()
     val offerCoupons by viewModel.offerCoupons.collectAsState()
+    val appliedPromoCode by viewModel.appliedPromoCode.collectAsState()
     val parlourSettings by viewModel.parlourSettings.collectAsState()
+    val allNotifications by viewModel.notifications.collectAsState()
+    val customerUnreadCount = remember(allNotifications) {
+        allNotifications.count {
+            !it.isRead && (it.audience.equals("ALL", ignoreCase = true) || it.audience.equals("CUSTOMER", ignoreCase = true))
+        }
+    }
 
     val activeOffers = remember(offerCoupons) { offerCoupons.filter { it.isActive } }
     val popularServices = remember(services) {
@@ -111,6 +120,12 @@ fun CustomerHomeScreen(
         customer?.fullName?.trim()?.takeIf { it.isNotBlank() && !it.equals("Guest", ignoreCase = true) }
             ?: "Guest"
     }
+
+    val selectedSubtotal = selectedServices.sumOf { it.price }
+    val appliedOffer = viewModel.getAppliedOffer(appliedPromoCode, offerCoupons)
+    val appliedDiscountPct = viewModel.getAppliedDiscountPercent(appliedPromoCode, offerCoupons)
+    val appliedDiscountAmt = viewModel.calculateDiscountAmount(selectedSubtotal, appliedPromoCode, offerCoupons)
+    val finalSelectedTotal = (selectedSubtotal - appliedDiscountAmt).coerceAtLeast(0.0)
 
     var fullScreenService by remember { mutableStateOf<ServiceItem?>(null) }
 
@@ -170,34 +185,13 @@ fun CustomerHomeScreen(
                             }
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = SoftPinkCreamCard.copy(alpha = 0.92f),
-                            border = BorderStroke(1.3.dp, RoseGoldBorder),
-                            shadowElevation = 4.dp,
-                            modifier = Modifier
-                                .clickable(onClick = onNavigateToProfile)
-                                .testTag("home_profile_pill")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Person,
-                                    contentDescription = "Profile",
-                                    tint = HotPinkAccent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "Profile",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = HotPinkAccent
-                                )
-                            }
-                        }
+                        NotificationBellButton(
+                            unreadCount = customerUnreadCount,
+                            onClick = onNavigateToNotifications,
+                            isDarkHeader = false,
+                            showLabel = true,
+                            modifier = Modifier.testTag("home_notifications_button")
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -264,20 +258,86 @@ fun CustomerHomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(activeOffers) { offer ->
+                                val isOfferApplied = appliedPromoCode.equals(offer.code, ignoreCase = true)
                                 OfferBannerCard(
                                     offer = offer,
-                                    onClick = {
+                                    isApplied = isOfferApplied,
+                                    onApplyClick = {
                                         viewModel.applyPromoCode(offer.code)
-                                        Toast.makeText(
-                                            context,
-                                            "Code ${offer.code} applied! Pick your services.",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        onNavigateToServices(
-                                            offer.category.takeUnless { it.equals("All", ignoreCase = true) }
+                                        val liveSaving = viewModel.calculateDiscountAmount(
+                                            selectedSubtotal,
+                                            offer.code,
+                                            offerCoupons
                                         )
+                                        val msg = if (liveSaving > 0) {
+                                            "${offer.code} Applied! ₹${liveSaving.toInt()} discount deducted from total."
+                                        } else {
+                                            "${offer.code} Applied! (${offer.discountPercent}% OFF). Select services to get instant discount."
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                     }
                                 )
+                            }
+                        }
+
+                        if (!appliedPromoCode.isNullOrBlank() && appliedDiscountPct > 0) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFFE8F5E9),
+                                border = BorderStroke(1.2.dp, Color(0xFF66BB6A)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .testTag("home_applied_offer_banner")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Offer Applied",
+                                            tint = Color(0xFF2E7D32),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column {
+                                            Text(
+                                                text = if (appliedDiscountAmt > 0) {
+                                                    "$appliedPromoCode Applied • Saving ₹${appliedDiscountAmt.toInt()} ($appliedDiscountPct% OFF)"
+                                                } else {
+                                                    "$appliedPromoCode Applied • $appliedDiscountPct% OFF unlocked"
+                                                },
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFF1B5E20)
+                                            )
+                                            Text(
+                                                text = appliedOffer?.title?.takeIf { it.isNotBlank() }
+                                                    ?: "Instant discount active on your booking total",
+                                                fontSize = 11.sp,
+                                                color = Color(0xFF2E7D32)
+                                            )
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = { viewModel.removePromoCode() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Remove",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFC62828)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -412,7 +472,11 @@ fun CustomerHomeScreen(
         if (selectedServices.isNotEmpty()) {
             SlideToBookBar(
                 selectedCount = selectedServices.size,
-                totalAmount = selectedServices.sumOf { it.price },
+                totalAmount = finalSelectedTotal,
+                originalAmount = if (appliedDiscountAmt > 0) selectedSubtotal else null,
+                appliedOfferBadge = if (appliedDiscountAmt > 0 && !appliedPromoCode.isNullOrBlank()) {
+                    "✓ $appliedPromoCode ($appliedDiscountPct% OFF) • Saved ₹${appliedDiscountAmt.toInt()}"
+                } else null,
                 totalDurationMinutes = selectedServices.sumOf { it.durationMinutes },
                 onSlideCompleted = onNavigateToSlot,
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -431,16 +495,20 @@ fun CustomerHomeScreen(
 @Composable
 private fun OfferBannerCard(
     offer: OfferCoupon,
-    onClick: () -> Unit
+    isApplied: Boolean,
+    onApplyClick: () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.3.dp, RoseGoldBorder),
+        border = BorderStroke(
+            width = if (isApplied) 2.dp else 1.3.dp,
+            color = if (isApplied) Color(0xFF43A047) else RoseGoldBorder
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
         modifier = Modifier
-            .width(284.dp)
-            .height(152.dp)
-            .clickable(onClick = onClick)
+            .width(288.dp)
+            .height(162.dp)
+            .clickable(onClick = onApplyClick)
             .testTag("home_offer_banner_${offer.code}")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -458,8 +526,8 @@ private fun OfferBannerCard(
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                DeepRoseOfferStart.copy(alpha = 0.86f),
-                                DeepRoseOfferEnd.copy(alpha = 0.56f),
+                                DeepRoseOfferStart.copy(alpha = 0.88f),
+                                DeepRoseOfferEnd.copy(alpha = 0.58f),
                                 Color.Transparent
                             )
                         )
@@ -469,32 +537,76 @@ private fun OfferBannerCard(
                 verticalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(16.dp)
+                    .padding(14.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.White.copy(alpha = 0.24f),
-                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.35f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White.copy(alpha = 0.24f),
+                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.35f))
                     ) {
-                        Icon(Icons.Default.LocalOffer, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "CODE: ${offer.code}",
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Default.LocalOffer, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "${offer.code} • ${offer.discountPercent}% OFF",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (isApplied) Color(0xFF2E7D32) else Color.White,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .clickable(onClick = onApplyClick)
+                            .testTag("home_offer_apply_btn_${offer.code}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                        ) {
+                            if (isApplied) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Applied",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Applied",
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            } else {
+                                Text(
+                                    text = "Apply",
+                                    color = HotPinkAccent,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
                     }
                 }
+
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = offer.title,
                         color = Color.White,
-                        fontSize = 16.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -506,13 +618,14 @@ private fun OfferBannerCard(
                         lineHeight = 15.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(end = 56.dp)
+                        modifier = Modifier.padding(end = 52.dp)
                     )
                 }
+
                 Text(
-                    text = "Tap to apply & book →",
-                    color = Color(0xFFFFF3E0),
-                    fontSize = 12.sp,
+                    text = if (isApplied) "✓ Offer Applied — Instant discount active!" else "Tap Apply for instant ${offer.discountPercent}% OFF →",
+                    color = if (isApplied) Color(0xFFC8E6C9) else Color(0xFFFFF3E0),
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold
                 )
             }

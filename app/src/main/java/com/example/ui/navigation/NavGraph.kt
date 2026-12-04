@@ -40,16 +40,20 @@ import com.example.ui.screens.admin.AdminDashboardScreen
 import com.example.ui.screens.auth.CustomerOtpLoginScreen
 import com.example.ui.screens.auth.EnterNameScreen
 import com.example.ui.screens.auth.OtpVerifyScreen
+import com.example.ui.screens.customer.AboutParlourScreen
 import com.example.ui.screens.customer.BookingConfirmationScreen
 import com.example.ui.screens.customer.BookingDetailScreen
 import com.example.ui.screens.customer.BookingSlotScreen
 import com.example.ui.screens.customer.BookingSummaryScreen
 import com.example.ui.screens.customer.CustomerBookingsScreen
 import com.example.ui.screens.customer.CustomerHomeScreen
+import com.example.ui.screens.customer.CustomerNotificationsScreen
 import com.example.ui.screens.customer.CustomerProfileScreen
+import com.example.ui.screens.customer.ParlourGalleryScreen
 import com.example.ui.screens.customer.ProfileEditScreen
 import com.example.ui.screens.customer.ReviewBookingScreen
 import com.example.ui.screens.customer.ServiceCatalogueScreen
+import com.example.ui.components.AutoNotificationPermissionPopup
 import com.example.ui.screens.salon.SalonOwnerPortalScreen
 import com.example.ui.screens.staff.StaffDashboardScreen
 import com.example.ui.theme.RoseContainer
@@ -82,12 +86,17 @@ fun ParlourNavGraph(
 
     val currentCustomer by viewModel.currentCustomer.collectAsState()
     val selectedBookingId by viewModel.selectedBookingId.collectAsState()
+    val parlourSettings by viewModel.parlourSettings.collectAsState()
     var lastConfirmedBooking by remember { mutableStateOf<Booking?>(null) }
 
     val startDestination = remember {
         val cust = viewModel.currentCustomer.value
         val signedIn = cust != null && cust.id != -1L && cust.accountStatus != "GUEST"
-        if (signedIn) Screen.CustomerHome.route else Screen.Login.route
+        when {
+            !signedIn -> Screen.Login.route
+            !viewModel.isCurrentCustomerProfileComplete() -> Screen.EnterName.route
+            else -> Screen.CustomerHome.route
+        }
     }
 
     val customerTopLevelRoutes = setOf(
@@ -133,9 +142,8 @@ fun ParlourNavGraph(
                         onClick = {
                             if (currentRoute != Screen.CustomerHome.route) {
                                 navController.navigate(Screen.CustomerHome.route) {
-                                    popUpTo(Screen.CustomerHome.route) { saveState = true }
+                                    popUpTo(Screen.CustomerHome.route) { inclusive = false }
                                     launchSingleTop = true
-                                    restoreState = true
                                 }
                             }
                         },
@@ -159,9 +167,8 @@ fun ParlourNavGraph(
                         onClick = {
                             if (currentRoute != Screen.ServiceCatalogue.route) {
                                 navController.navigate(Screen.ServiceCatalogue.route) {
-                                    popUpTo(Screen.CustomerHome.route) { saveState = true }
+                                    popUpTo(Screen.CustomerHome.route) { inclusive = false }
                                     launchSingleTop = true
-                                    restoreState = true
                                 }
                             }
                         },
@@ -185,9 +192,8 @@ fun ParlourNavGraph(
                         onClick = {
                             if (currentRoute != Screen.CustomerBookings.route) {
                                 navController.navigate(Screen.CustomerBookings.route) {
-                                    popUpTo(Screen.CustomerHome.route) { saveState = true }
+                                    popUpTo(Screen.CustomerHome.route) { inclusive = false }
                                     launchSingleTop = true
-                                    restoreState = true
                                 }
                             }
                         },
@@ -211,9 +217,8 @@ fun ParlourNavGraph(
                         onClick = {
                             if (currentRoute != Screen.CustomerProfile.route) {
                                 navController.navigate(Screen.CustomerProfile.route) {
-                                    popUpTo(Screen.CustomerHome.route) { saveState = true }
+                                    popUpTo(Screen.CustomerHome.route) { inclusive = false }
                                     launchSingleTop = true
-                                    restoreState = true
                                 }
                             }
                         },
@@ -254,7 +259,9 @@ fun ParlourNavGraph(
                         onGoogleLoginComplete = { isFirstTime ->
                             val target = if (isFirstTime) Screen.EnterName.route else Screen.CustomerHome.route
                             navController.navigate(target) {
-                                popUpTo(Screen.Login.route) { inclusive = !isFirstTime }
+                                if (!isFirstTime) {
+                                    popUpTo(0) { inclusive = true }
+                                }
                                 launchSingleTop = true
                             }
                         },
@@ -273,7 +280,7 @@ fun ParlourNavGraph(
                         },
                         onReturningUser = {
                             navController.navigate(Screen.CustomerHome.route) {
-                                popUpTo(Screen.Login.route) { inclusive = true }
+                                popUpTo(0) { inclusive = true }
                                 launchSingleTop = true
                             }
                         },
@@ -281,13 +288,13 @@ fun ParlourNavGraph(
                     )
                 }
 
-                // [3. Naam daalo]
+                // [3. Complete Profile (Name + Phone + Email)]
                 composable(Screen.EnterName.route) {
                     EnterNameScreen(
                         viewModel = viewModel,
                         onNameSaved = {
                             navController.navigate(Screen.CustomerHome.route) {
-                                popUpTo(Screen.Login.route) { inclusive = true }
+                                popUpTo(0) { inclusive = true }
                                 launchSingleTop = true
                             }
                         }
@@ -301,21 +308,51 @@ fun ParlourNavGraph(
                         onNavigateToServices = { category ->
                             viewModel.setSelectedCategory(category ?: "All")
                             navController.navigate(Screen.ServiceCatalogue.route) {
+                                popUpTo(Screen.CustomerHome.route) { inclusive = false }
                                 launchSingleTop = true
                             }
                         },
                         onNavigateToBookings = {
                             navController.navigate(Screen.CustomerBookings.route) {
+                                popUpTo(Screen.CustomerHome.route) { inclusive = false }
                                 launchSingleTop = true
                             }
                         },
                         onNavigateToProfile = {
                             navController.navigate(Screen.CustomerProfile.route) {
+                                popUpTo(Screen.CustomerHome.route) { inclusive = false }
                                 launchSingleTop = true
                             }
                         },
+                        onNavigateToNotifications = {
+                            navController.navigate(Screen.CustomerNotifications.route)
+                        },
                         onNavigateToSlot = {
                             navController.navigate(Screen.BookingSlot.route)
+                        }
+                    )
+                }
+
+                // Customer Notifications & 1-Day / 2-Hour Appointment Reminders
+                composable(Screen.CustomerNotifications.route) {
+                    CustomerNotificationsScreen(
+                        viewModel = viewModel,
+                        onNavigateBack = { navController.popBackStack() },
+                        onNavigateToBookings = {
+                            navController.navigate(Screen.CustomerBookings.route) {
+                                popUpTo(Screen.CustomerHome.route) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        },
+                        onNavigateToServices = {
+                            navController.navigate(Screen.ServiceCatalogue.route) {
+                                popUpTo(Screen.CustomerHome.route) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        },
+                        onNavigateToReview = { bookingId ->
+                            viewModel.selectBookingForDetail(bookingId)
+                            navController.navigate(Screen.ReviewBooking.route)
                         }
                     )
                 }
@@ -369,10 +406,13 @@ fun ParlourNavGraph(
                     )
                 }
 
-                // [8. Success Page] -> My Bookings
+                // [8. Success Page] -> My Bookings + Parlour Directions
                 composable(Screen.BookingConfirmation.route) {
                     BookingConfirmationScreen(
                         booking = lastConfirmedBooking,
+                        parlourName = parlourSettings.parlourName,
+                        parlourAddress = parlourSettings.parlourAddress,
+                        parlourMapsUrl = parlourSettings.parlourMapsUrl,
                         onNavigateToHome = {
                             navController.navigate(Screen.CustomerHome.route) {
                                 popUpTo(Screen.CustomerHome.route) { inclusive = true }
@@ -394,11 +434,15 @@ fun ParlourNavGraph(
                         viewModel = viewModel,
                         onNavigateBack = {
                             navController.navigate(Screen.CustomerHome.route) {
+                                popUpTo(Screen.CustomerHome.route) { inclusive = false }
                                 launchSingleTop = true
                             }
                         },
                         onBookNewService = {
-                            navController.navigate(Screen.ServiceCatalogue.route)
+                            navController.navigate(Screen.ServiceCatalogue.route) {
+                                popUpTo(Screen.CustomerHome.route) { inclusive = false }
+                                launchSingleTop = true
+                            }
                         },
                         onViewBookingDetail = { bookingId ->
                             viewModel.selectBookingForDetail(bookingId)
@@ -439,6 +483,7 @@ fun ParlourNavGraph(
                         viewModel = viewModel,
                         onNavigateBack = {
                             navController.navigate(Screen.CustomerHome.route) {
+                                popUpTo(Screen.CustomerHome.route) { inclusive = false }
                                 launchSingleTop = true
                             }
                         },
@@ -447,11 +492,38 @@ fun ParlourNavGraph(
                         },
                         onNavigateToBookings = {
                             navController.navigate(Screen.CustomerBookings.route) {
+                                popUpTo(Screen.CustomerHome.route) { inclusive = false }
                                 launchSingleTop = true
                             }
                         },
+                        onNavigateToAboutParlour = {
+                            navController.navigate(Screen.AboutParlour.route)
+                        },
+                        onNavigateToParlourGallery = {
+                            navController.navigate(Screen.ParlourGallery.route)
+                        },
+                        onNavigateToReview = { bookingId ->
+                            viewModel.selectBookingForDetail(bookingId)
+                            navController.navigate(Screen.ReviewBooking.route)
+                        },
                         onLogout = handleLogoutToLogin,
                         onPortalAuthenticated = navigateToPortal
+                    )
+                }
+
+                // About Parlour (Live-synced from Admin / Super Admin)
+                composable(Screen.AboutParlour.route) {
+                    AboutParlourScreen(
+                        viewModel = viewModel,
+                        onNavigateBack = { navController.popBackStack() }
+                    )
+                }
+
+                // Parlour Gallery (Live-synced images uploaded by Admin / Super Admin)
+                composable(Screen.ParlourGallery.route) {
+                    ParlourGalleryScreen(
+                        viewModel = viewModel,
+                        onNavigateBack = { navController.popBackStack() }
                     )
                 }
 
@@ -486,6 +558,22 @@ fun ParlourNavGraph(
                         onLogout = handleLogoutToLogin
                     )
                 }
+            }
+
+            // One-time Notification & Reminder Permission Popup whenever ANY role creates a profile / enters their portal
+            val popupRoleLabel = when (currentRoute) {
+                Screen.CustomerHome.route -> "Customer"
+                Screen.StaffDashboard.route -> "Staff"
+                Screen.SalonOwnerPortal.route -> "Admin"
+                Screen.AdminDashboard.route -> "Super Admin"
+                else -> null
+            }
+            if (popupRoleLabel != null) {
+                AutoNotificationPermissionPopup(
+                    viewModel = viewModel,
+                    roleLabel = popupRoleLabel,
+                    activeTriggerKey = "$popupRoleLabel:${currentCustomer?.id ?: 0L}"
+                )
             }
         }
     }

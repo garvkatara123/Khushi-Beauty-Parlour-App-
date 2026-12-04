@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Spa
@@ -49,12 +50,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.model.Booking
 import com.example.domain.model.BookingReview
 import com.example.domain.model.BookingStatus
+import com.example.domain.model.parseBookingNotesMetadata
 import com.example.ui.components.LuxurySalonBackground
 import com.example.ui.theme.RoseContainer
 import com.example.ui.theme.RosePrimary
@@ -235,6 +238,8 @@ private fun CustomerBookingListCard(
         BookingStatus.PENDING -> Color(0xFFEF6C00)
     }
 
+    val parsedNotes = remember(booking.notes) { parseBookingNotesMetadata(booking.notes) }
+
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -293,12 +298,55 @@ private fun CustomerBookingListCard(
                         color = Color(0xFF5A5255)
                     )
                 }
-                Text(
-                    text = "₹${booking.amount.toInt()}",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF1E1A1D)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (parsedNotes.hasOfferDiscount && parsedNotes.originalAmount > booking.amount.toInt()) {
+                        Text(
+                            text = "₹${parsedNotes.originalAmount}",
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF8E8085),
+                            textDecoration = TextDecoration.LineThrough
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = "₹${booking.amount.toInt()}",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (parsedNotes.hasOfferDiscount) Color(0xFF2E7D32) else Color(0xFF1E1A1D)
+                    )
+                }
+            }
+
+            if (parsedNotes.hasOfferDiscount) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFE8F5E9),
+                    border = BorderStroke(1.dp, Color(0xFF81C784)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("booking_offer_badge_${booking.id}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.LocalOffer,
+                            contentDescription = "Offer Discount",
+                            tint = Color(0xFF2E7D32),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Offer: ${parsedNotes.offerCodeAndTitle} • Saved ₹${parsedNotes.discountAmount}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1B5E20),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             Row(

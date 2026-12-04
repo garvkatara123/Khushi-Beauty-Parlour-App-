@@ -43,7 +43,8 @@ data class Customer(
     val profileImageUrl: String = "",
     val accountStatus: String = "ACTIVE",
     val createdAt: String = "2024-01-15",
-    val customerKey: String = ""
+    val customerKey: String = "",
+    val notes: String = ""
 )
 
 data class StaffMember(
@@ -140,7 +141,11 @@ data class NotificationItem(
     val message: String,
     val timestamp: String,
     val isRead: Boolean = false,
-    val type: String = "BOOKING"
+    val type: String = "BOOKING",
+    val audience: String = "ALL", // CUSTOMER, STAFF, ADMIN, ALL
+    val bookingId: Long = 0L,
+    val customerPhone: String = "",
+    val reminderTag: String = ""
 )
 
 data class InventoryItem(
@@ -321,7 +326,29 @@ data class ParlourSettings(
     val simpleAdminName: String = "Mummy (Admin)",
     val allowAdminCancelBooking: Boolean = true,
     val allowAdminCollectPayment: Boolean = true,
-    val adminEmails: List<String> = listOf("kataragarv899@gmail.com")
+    val adminEmails: List<String> = listOf("kataragarv899@gmail.com"),
+    val aboutBio: String = "Welcome to Khushi Beauty Parlour — trusted bridal makeup, HD/airbrush glam, intricate mehndi, hair styling & luxury skincare crafted with love.",
+    val parlourAddress: String = "Khushi Beauty Parlour, Hathras, Uttar Pradesh",
+    val parlourMapsUrl: String = "",
+    val googleBusinessEmail: String = "kataragarv899@gmail.com",
+    val googleBusinessProfileUrl: String = "",
+    val googleReviewUrl: String = "",
+    val enableGoogleReviewPrompt: Boolean = true,
+    val isGoogleBusinessLinked: Boolean = false
+)
+
+data class GalleryPhoto(
+    val id: Long,
+    val photoKey: String = "",
+    val title: String,
+    val category: String = "Bridal",
+    val caption: String = "",
+    val imageBase64: String = "",
+    val imageUrl: String = "",
+    val imageRes: Int = 0,
+    val uploadedBy: String = "Khushi Beauty Parlour",
+    val uploadedAt: String = "",
+    val isActive: Boolean = true
 )
 
 data class BookingReview(
@@ -334,7 +361,9 @@ data class BookingReview(
     val rating: Int,
     val tags: List<String> = emptyList(),
     val comment: String = "",
-    val createdAt: String = ""
+    val createdAt: String = "",
+    val photoBase64: String = "",
+    val reviewSource: String = "App Review"
 )
 
 data class AuditLogEntry(
@@ -427,4 +456,65 @@ data class StaffUserAccount(
     val createdAt: String = ""
 )
 
+data class ParsedBookingNotes(
+    val mehndiAddress: String = "",
+    val mehndiPatternName: String = "",
+    val offerCodeAndTitle: String = "",
+    val discountAmount: Int = 0,
+    val originalAmount: Int = 0,
+    val customerNotes: String = ""
+) {
+    val hasOfferDiscount: Boolean
+        get() = offerCodeAndTitle.isNotBlank() && discountAmount > 0
+}
 
+fun parseBookingNotesMetadata(notes: String): ParsedBookingNotes {
+    if (notes.isBlank()) return ParsedBookingNotes()
+    var mehndiAddress = ""
+    var mehndiPatternName = ""
+    var offerCodeAndTitle = ""
+    var discountAmount = 0
+    var originalAmount = 0
+    val extraNotes = mutableListOf<String>()
+
+    val parts = notes.split(" | ", " • ").map { it.trim() }.filter { it.isNotBlank() }
+    for (part in parts) {
+        when {
+            part.startsWith("Mehndi Address:", ignoreCase = true) -> {
+                mehndiAddress = part.substringAfter(":").trim()
+            }
+            part.startsWith("Mehndi Pattern:", ignoreCase = true) -> {
+                mehndiPatternName = part.substringAfter(":").trim()
+            }
+            part.startsWith("Offer Applied:", ignoreCase = true) -> {
+                offerCodeAndTitle = part.substringAfter(":").trim()
+            }
+            part.startsWith("Discount:", ignoreCase = true) -> {
+                discountAmount = part.substringAfter(":").filter { it.isDigit() }.toIntOrNull() ?: discountAmount
+            }
+            part.startsWith("Original:", ignoreCase = true) -> {
+                originalAmount = part.substringAfter(":").filter { it.isDigit() }.toIntOrNull() ?: originalAmount
+            }
+            part.startsWith("Promo ", ignoreCase = true) && part.contains("applied", ignoreCase = true) -> {
+                val code = part.removePrefix("Promo ").substringBefore(" applied").trim()
+                if (offerCodeAndTitle.isBlank() && code.isNotBlank()) {
+                    offerCodeAndTitle = code
+                }
+                val legacyDiscount = Regex("""-₹(\d+)""").find(part)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if (legacyDiscount != null && discountAmount == 0) {
+                    discountAmount = legacyDiscount
+                }
+            }
+            else -> extraNotes.add(part)
+        }
+    }
+
+    return ParsedBookingNotes(
+        mehndiAddress = mehndiAddress,
+        mehndiPatternName = mehndiPatternName,
+        offerCodeAndTitle = offerCodeAndTitle,
+        discountAmount = discountAmount,
+        originalAmount = originalAmount,
+        customerNotes = extraNotes.joinToString(" • ")
+    )
+}

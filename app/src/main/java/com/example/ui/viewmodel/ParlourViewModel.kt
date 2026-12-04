@@ -10,6 +10,7 @@ import com.example.domain.model.BookingStatus
 import com.example.domain.model.CartItem
 import com.example.domain.model.Customer
 import com.example.domain.model.FulfillmentMethod
+import com.example.domain.model.GalleryPhoto
 import com.example.domain.model.InventoryItem
 import com.example.domain.model.NotificationItem
 import com.example.domain.model.PaymentMethod
@@ -87,6 +88,7 @@ class ParlourViewModel(
     val staffRequests: StateFlow<List<StaffRegistrationRequest>> = repository.staffRequests
     val staffUsers: StateFlow<List<StaffUserAccount>> = repository.staffUsers
     val reviews: StateFlow<List<com.example.domain.model.BookingReview>> = repository.reviews
+    val galleryPhotos: StateFlow<List<GalleryPhoto>> = repository.galleryPhotos
     val firestoreSyncError: StateFlow<String?> = repository.firestoreSyncError
     val isFirestoreSyncActive: StateFlow<Boolean> = repository.isFirestoreSyncActive
     val cloudUserEmail: StateFlow<String?> = repository.cloudUserEmail
@@ -169,6 +171,9 @@ class ParlourViewModel(
 
     private val _customerNotes = MutableStateFlow("")
     val customerNotes: StateFlow<String> = _customerNotes.asStateFlow()
+
+    private val _serviceAddress = MutableStateFlow("")
+    val serviceAddress: StateFlow<String> = _serviceAddress.asStateFlow()
 
     private val _selectedPaymentMethod = MutableStateFlow(PaymentMethod.UPI)
     val selectedPaymentMethod: StateFlow<PaymentMethod> = _selectedPaymentMethod.asStateFlow()
@@ -277,18 +282,33 @@ class ParlourViewModel(
         _promoFeedback.value = null
     }
 
-    fun getAppliedDiscountPercent(): Int {
-        val code = _appliedPromoCode.value ?: return 0
-        val couponMatch = offerCoupons.value.firstOrNull { it.code.equals(code, ignoreCase = true) }
+    fun getAppliedOffer(
+        code: String? = _appliedPromoCode.value,
+        coupons: List<com.example.domain.model.OfferCoupon> = offerCoupons.value
+    ): com.example.domain.model.OfferCoupon? {
+        if (code.isNullOrBlank()) return null
+        return coupons.firstOrNull { it.code.equals(code.trim(), ignoreCase = true) }
+    }
+
+    fun getAppliedDiscountPercent(
+        code: String? = _appliedPromoCode.value,
+        coupons: List<com.example.domain.model.OfferCoupon> = offerCoupons.value
+    ): Int {
+        if (code.isNullOrBlank()) return 0
+        val couponMatch = coupons.firstOrNull { it.code.equals(code.trim(), ignoreCase = true) }
         return when {
             couponMatch != null -> if (couponMatch.isActive) couponMatch.discountPercent else 0
-            code == "REWARD20" -> 20
+            code.equals("REWARD20", ignoreCase = true) -> 20
             else -> 0
         }
     }
 
-    fun calculateDiscountAmount(subtotal: Double): Double {
-        val pct = getAppliedDiscountPercent()
+    fun calculateDiscountAmount(
+        subtotal: Double,
+        code: String? = _appliedPromoCode.value,
+        coupons: List<com.example.domain.model.OfferCoupon> = offerCoupons.value
+    ): Double {
+        val pct = getAppliedDiscountPercent(code, coupons)
         return if (pct > 0) kotlin.math.round(subtotal * (pct / 100.0)) else 0.0
     }
 
@@ -311,6 +331,34 @@ class ParlourViewModel(
     fun setCustomerNotes(notes: String) {
         _customerNotes.value = notes
     }
+
+    fun setServiceAddress(address: String) {
+        _serviceAddress.value = address
+    }
+
+    fun prefillServiceAddressFromProfile() {
+        if (_serviceAddress.value.isBlank()) {
+            val savedAddress = repository.sanitizeCustomerAddress(currentCustomer.value?.address.orEmpty())
+            if (savedAddress.isNotBlank()) {
+                _serviceAddress.value = savedAddress
+            }
+        }
+    }
+
+    fun isMehndiBooking(services: List<ServiceItem>): Boolean =
+        repository.containsMehndiService(services)
+
+    fun isValidCustomerEmail(email: String): Boolean =
+        repository.isValidCustomerEmail(email)
+
+    fun sanitizeCustomerAddress(raw: String): String =
+        repository.sanitizeCustomerAddress(raw)
+
+    fun isCurrentCustomerProfileComplete(): Boolean =
+        repository.isCustomerProfileComplete()
+
+    fun hasCompleteCustomerProfileForPhone(phone: String): Boolean =
+        repository.hasCompleteCustomerProfileForPhone(phone)
 
     fun setSelectedPaymentMethod(method: PaymentMethod) {
         _selectedPaymentMethod.value = method
@@ -353,6 +401,14 @@ class ParlourViewModel(
             return
         }
 
+        val cleanMehndiAddress = repository.sanitizeCustomerAddress(_serviceAddress.value)
+        if (repository.containsMehndiService(servicesToBook) && cleanMehndiAddress.length < 8) {
+            _bookingUiState.value = BookingUiState.Error(
+                "Mehndi booking ke liye apna complete home/venue address daalna compulsory hai."
+            )
+            return
+        }
+
         val subtotal = servicesToBook.sumOf { it.price }
         val discount = calculateDiscountAmount(subtotal)
 
@@ -369,7 +425,8 @@ class ParlourViewModel(
                 paymentMethod = _selectedPaymentMethod.value,
                 notes = _customerNotes.value,
                 promoCode = _appliedPromoCode.value,
-                discountAmount = discount
+                discountAmount = discount,
+                serviceAddress = cleanMehndiAddress
             )
 
             result.fold(
@@ -389,6 +446,7 @@ class ParlourViewModel(
         _bookingUiState.value = BookingUiState.Idle
         _selectedSlot.value = null
         _customerNotes.value = ""
+        _serviceAddress.value = ""
         _selectedServices.value = emptyList()
         _appliedPromoCode.value = null
         _promoCodeInput.value = ""
@@ -520,6 +578,25 @@ class ParlourViewModel(
         dob: String
     ) = repository.updateCustomerProfile(id, name, email, phone, address, gender, dob)
 
+    fun addCustomerByAdmin(
+        fullName: String,
+        phone: String,
+        email: String = "",
+        address: String = "",
+        notes: String = "",
+        actorRole: String = "Admin"
+    ) = repository.addCustomerByAdmin(fullName, phone, email, address, notes, actorRole)
+
+    fun updateCustomerDetailsByAdmin(
+        customerId: Long,
+        fullName: String,
+        phone: String,
+        email: String,
+        address: String,
+        notes: String,
+        actorRole: String = "Admin"
+    ) = repository.updateCustomerDetailsByAdmin(customerId, fullName, phone, email, address, notes, actorRole)
+
     fun getAdminMetrics(): AdminMetrics = repository.getAdminMetrics()
 
     fun updateParlourSettings(
@@ -539,6 +616,60 @@ class ParlourViewModel(
     fun markNotificationAsRead(id: Long) = repository.markNotificationAsRead(id)
 
     fun markAllNotificationsAsRead() = repository.markAllNotificationsAsRead()
+
+    fun getNotificationsForRole(role: UserRole): List<NotificationItem> =
+        repository.getNotificationsForRole(role)
+
+    fun updateParlourAbout(aboutBio: String, parlourAddress: String, actorRole: String = "Admin") =
+        repository.updateParlourAbout(aboutBio, parlourAddress, actorRole)
+
+    fun updateGoogleBusinessIntegration(
+        googleBusinessEmail: String,
+        googleBusinessProfileUrl: String,
+        googleReviewUrl: String,
+        parlourAddress: String,
+        parlourMapsUrl: String,
+        enableGoogleReviewPrompt: Boolean,
+        isGoogleBusinessLinked: Boolean,
+        actorRole: String = "Admin"
+    ) = repository.updateGoogleBusinessIntegration(
+        googleBusinessEmail = googleBusinessEmail,
+        googleBusinessProfileUrl = googleBusinessProfileUrl,
+        googleReviewUrl = googleReviewUrl,
+        parlourAddress = parlourAddress,
+        parlourMapsUrl = parlourMapsUrl,
+        enableGoogleReviewPrompt = enableGoogleReviewPrompt,
+        isGoogleBusinessLinked = isGoogleBusinessLinked,
+        actorRole = actorRole
+    )
+
+    fun addGoogleBusinessReview(
+        customerName: String,
+        serviceName: String,
+        rating: Int,
+        comment: String,
+        actorRole: String = "Admin"
+    ) = repository.addGoogleBusinessReview(customerName, serviceName, rating, comment, actorRole)
+
+    fun isNotificationPromptCompleted(): Boolean = repository.isNotificationPromptCompleted()
+
+    fun markNotificationPromptCompleted() = repository.markNotificationPromptCompleted()
+
+    fun addGalleryPhoto(
+        title: String,
+        category: String,
+        caption: String,
+        imageBase64: String,
+        uploadedBy: String = parlourSettings.value.parlourName
+    ): GalleryPhoto = repository.addGalleryPhoto(
+        title = title,
+        category = category,
+        caption = caption,
+        imageBase64 = imageBase64,
+        uploadedBy = uploadedBy
+    )
+
+    fun deleteGalleryPhoto(photoId: Long) = repository.deleteGalleryPhoto(photoId)
 
     // SaaS & Marketplace actions
     fun selectSalon(salonId: Long) = repository.selectSalon(salonId)
@@ -652,8 +783,8 @@ class ParlourViewModel(
 
     fun loginVerifiedPhoneCustomer(phone: String): Customer? = repository.loginVerifiedPhoneCustomer(phone)
 
-    fun completeFirstTimeCustomerName(phone: String, fullName: String): Customer =
-        repository.completeFirstTimeCustomerName(phone, fullName)
+    fun completeFirstTimeCustomerName(phone: String, fullName: String, email: String = ""): Customer =
+        repository.completeFirstTimeCustomerName(phone, fullName, email)
 
     // --- [9. Booking Detail] & [11. Review] ---
     fun selectBookingForDetail(bookingId: Long) {
@@ -667,9 +798,10 @@ class ParlourViewModel(
         bookingId: Long,
         rating: Int,
         tags: List<String>,
-        comment: String
+        comment: String,
+        photoBase64: String = ""
     ): Result<com.example.domain.model.BookingReview> =
-        repository.submitBookingReview(bookingId, rating, tags, comment)
+        repository.submitBookingReview(bookingId, rating, tags, comment, photoBase64)
 
     // --- Admin (Simple - Mummy) & Super Admin Daily Operations ---
     fun createWalkInBooking(

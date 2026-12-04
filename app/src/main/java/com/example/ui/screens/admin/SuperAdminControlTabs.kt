@@ -2,6 +2,7 @@ package com.example.ui.screens.admin
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -46,7 +47,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -347,16 +350,53 @@ fun SuperAdminReportsTab(viewModel: ParlourViewModel) {
                     if (reviews.isEmpty()) {
                         Text("Customer reviews after completed services will show here.", fontSize = 12.5.sp, color = Color(0xFF7A6D72))
                     } else {
-                        reviews.take(8).forEach { rev ->
+                        reviews.take(12).forEach { rev ->
+                            val isGoogleReview = rev.reviewSource.contains("Google", ignoreCase = true)
+                            val reviewPhotoBitmap = remember(rev.photoBase64) {
+                                decodeBase64ToImageBitmap(rev.photoBase64)
+                            }
                             Surface(color = Color(0xFFFAF7F8), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                        Text(rev.customerName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(10.dp)
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Text(rev.customerName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = if (isGoogleReview) Color(0xFFE3F2FD) else RoseContainer
+                                            ) {
+                                                Text(
+                                                    text = if (isGoogleReview) "Google Business" else "App Review",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isGoogleReview) Color(0xFF1565C0) else RosePrimary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                         Text("${rev.rating} ★", color = Color(0xFFE65100), fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp)
                                     }
                                     Text("${rev.serviceName} (${rev.staffName})", fontSize = 11.5.sp, color = RosePrimary)
                                     if (rev.comment.isNotBlank()) {
                                         Text("\"${rev.comment}\"", fontSize = 12.sp, color = Color(0xFF3E3539))
+                                    }
+                                    if (reviewPhotoBitmap != null) {
+                                        Image(
+                                            bitmap = reviewPhotoBitmap,
+                                            contentDescription = "Customer review photo",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(140.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
                                     }
                                 }
                             }
@@ -848,6 +888,14 @@ fun SuperAdminSettingsAccessTab(viewModel: ParlourViewModel) {
                     }
                 }
             }
+        }
+
+        // Card 3: Google Business Profile, Fixed Parlour Map Address & Review Integration
+        item {
+            GoogleBusinessProfileIntegrationCard(
+                viewModel = viewModel,
+                actorRole = "Super Admin"
+            )
         }
 
         item { Spacer(modifier = Modifier.height(16.dp)) }

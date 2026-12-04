@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Spa
 import androidx.compose.material.icons.filled.Storefront
@@ -82,8 +84,11 @@ import androidx.compose.ui.unit.sp
 import com.example.domain.model.ServiceItem
 import com.example.domain.model.StaffMember
 import com.example.domain.model.StaffRequestStatus
+import com.example.domain.model.UserRole
 import com.example.ui.components.CloudSyncBanner
 import com.example.ui.components.LuxurySalonBackground
+import com.example.ui.screens.customer.NotificationBellButton
+import com.example.ui.screens.customer.RoleNotificationsDialog
 import com.example.ui.screens.salon.DailyOperationsDeskContent
 import com.example.ui.screens.salon.WalkInBookingDialog
 import com.example.ui.theme.RoseContainer
@@ -93,6 +98,8 @@ import com.example.ui.viewmodel.ParlourViewModel
 
 private enum class SuperAdminTab(val label: String, val icon: ImageVector) {
     DAILY("Daily Desk", Icons.Default.Storefront),
+    CUSTOMERS("Customers", Icons.Default.People),
+    GALLERY("Business Gallery", Icons.Default.PhotoLibrary),
     SERVICES("Services & Price", Icons.Default.Spa),
     STAFF("Staff & Services", Icons.Default.Group),
     OFFERS("Offers", Icons.Default.LocalOffer),
@@ -111,8 +118,13 @@ fun AdminDashboardScreen(
     onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val allNotifications by viewModel.notifications.collectAsState()
     var activeTab by remember { mutableStateOf(SuperAdminTab.DAILY) }
     var showWalkInDialog by remember { mutableStateOf(false) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
+    val superAdminUnreadCount = remember(allNotifications) {
+        viewModel.getNotificationsForRole(UserRole.ADMIN).count { !it.isRead }
+    }
 
     LuxurySalonBackground(modifier = modifier) {
         Column(
@@ -165,16 +177,25 @@ fun AdminDashboardScreen(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            viewModel.logout()
-                            onLogout()
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("super_admin_logout_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Logout", tint = Color.White)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        NotificationBellButton(
+                            unreadCount = superAdminUnreadCount,
+                            onClick = { showNotificationsDialog = true },
+                            isDarkHeader = true,
+                            showLabel = false,
+                            modifier = Modifier.testTag("super_admin_notifications_button")
+                        )
+                        IconButton(
+                            onClick = {
+                                viewModel.logout()
+                                onLogout()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("super_admin_logout_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Logout", tint = Color.White)
+                        }
                     }
                 }
             }
@@ -228,7 +249,17 @@ fun AdminDashboardScreen(
                         actorRole = "Super Admin",
                         allowCancelBooking = true,
                         allowCollectPayment = true,
-                        onOpenWalkInDialog = { showWalkInDialog = true }
+                        onOpenWalkInDialog = { showWalkInDialog = true },
+                        onOpenTotalCustomers = { activeTab = SuperAdminTab.CUSTOMERS }
+                    )
+                    SuperAdminTab.CUSTOMERS -> TotalCustomersDirectoryTab(
+                        viewModel = viewModel,
+                        actorRole = "Super Admin",
+                        onOpenWalkIn = { showWalkInDialog = true }
+                    )
+                    SuperAdminTab.GALLERY -> BusinessGalleryManagementTab(
+                        viewModel = viewModel,
+                        actorRole = "Super Admin"
                     )
                     SuperAdminTab.SERVICES -> ManageServicesAndPricingTab(
                         viewModel = viewModel,
@@ -251,6 +282,14 @@ fun AdminDashboardScreen(
             viewModel = viewModel,
             actorRole = "Super Admin",
             onDismiss = { showWalkInDialog = false }
+        )
+    }
+
+    if (showNotificationsDialog) {
+        RoleNotificationsDialog(
+            viewModel = viewModel,
+            role = UserRole.ADMIN,
+            onDismiss = { showNotificationsDialog = false }
         )
     }
 }

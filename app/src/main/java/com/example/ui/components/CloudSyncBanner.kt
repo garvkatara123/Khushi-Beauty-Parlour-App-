@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,19 +42,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import com.example.data.firebase.attemptAutoSignIn
 import com.example.data.firebase.onGoogleSignInClicked
 import com.example.ui.theme.RosePrimary
 import com.example.ui.viewmodel.ParlourViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 /**
  * Compact real-time Firestore Cloud Sync indicator & 1-tap Google Sign-In connector.
- * Ensures both Customer (Device 1) and Staff / Admin / Super Admin (Device 2) can verify
- * live cloud sync status and connect their Google account without leaving their screen.
+ * Automatically restores an existing Google session in the background so customers don't
+ * have to tap Sync repeatedly.
  */
 @Composable
 fun CloudSyncBanner(
     viewModel: ParlourViewModel,
-    showOnlyWhenDisconnected: Boolean = false,
+    showOnlyWhenDisconnected: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -62,13 +66,30 @@ fun CloudSyncBanner(
 
     val isSyncActive by viewModel.isFirestoreSyncActive.collectAsState()
     val cloudEmail by viewModel.cloudUserEmail.collectAsState()
+    val currentCustomer by viewModel.currentCustomer.collectAsState()
     val syncError by viewModel.firestoreSyncError.collectAsState()
 
     var isConnecting by remember { mutableStateOf(false) }
     var localAuthError by remember { mutableStateOf<String?>(null) }
 
-    val isConnected = !cloudEmail.isNullOrBlank()
+    val isConnected = isSyncActive || !cloudEmail.isNullOrBlank() || Firebase.auth.currentUser != null
     val activeError = localAuthError ?: syncError
+    val displaySyncEmail = cloudEmail?.takeIf { it.isNotBlank() }
+        ?: Firebase.auth.currentUser?.email?.takeIf { it.isNotBlank() }
+        ?: currentCustomer?.email?.takeIf { it.isNotBlank() }
+        ?: "Auto-synced across devices"
+
+    LaunchedEffect(isConnected) {
+        if (!isConnected && Firebase.auth.currentUser == null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {},
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
+    }
 
     if (showOnlyWhenDisconnected && isConnected && activeError.isNullOrBlank()) {
         return
@@ -106,7 +127,7 @@ fun CloudSyncBanner(
                             color = Color(0xFF1B5E20)
                         )
                         Text(
-                            text = cloudEmail.orEmpty(),
+                            text = displaySyncEmail,
                             fontSize = 11.sp,
                             color = Color(0xFF2E7D32),
                             maxLines = 1,

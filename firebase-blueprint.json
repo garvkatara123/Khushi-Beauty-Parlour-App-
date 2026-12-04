@@ -301,6 +301,8 @@
         "allowAdminCancelBooking": { "type": "boolean", "description": "Whether Simple Admin may cancel bookings." },
         "allowAdminCollectPayment": { "type": "boolean", "description": "Whether Simple Admin may mark payments paid." },
         "adminEmails": { "type": "array", "description": "Verified lowercase Google emails of delegated Admins (e.g., Mummy's Gmail, max 10)." },
+        "aboutBio": { "type": "string", "description": "Parlour About description shown on customer profile." },
+        "parlourAddress": { "type": "string", "description": "Parlour location address shown on customer profile." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
       },
       "required": [
@@ -497,6 +499,43 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "GalleryPhoto": {
+      "title": "GalleryPhoto",
+      "description": "Past client work showcase photo uploaded from Business Profile and synced automatically to all customers.",
+      "type": "object",
+      "properties": {
+        "photoKey": { "type": "string", "description": "Distinct primary key (e.g., GAL_<numericId>)." },
+        "numericId": { "type": "integer", "description": "Numeric domain photo identifier." },
+        "title": { "type": "string", "description": "Title of the makeover or work photo." },
+        "category": { "type": "string", "description": "Beauty category (Bridal, Makeup, Mehndi, Hair, Skin Care, Nails)." },
+        "caption": { "type": "string", "description": "Short caption about the look." },
+        "imageBase64": { "type": "string", "description": "Compressed JPEG Base64 image data (max 350KB)." },
+        "imageUrl": { "type": "string", "description": "Optional remote URL." },
+        "imageRes": { "type": "integer", "description": "Optional bundled drawable fallback." },
+        "uploadedBy": { "type": "string", "description": "Name of uploader." },
+        "uploadedAtLabel": { "type": "string", "description": "Formatted upload date label." },
+        "isActive": { "type": "boolean", "description": "True when visible in customer gallery." },
+        "createdByUid": { "type": "string", "description": "Firebase Auth UID of Admin uploader." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": [
+        "photoKey",
+        "numericId",
+        "title",
+        "category",
+        "caption",
+        "imageBase64",
+        "imageUrl",
+        "imageRes",
+        "uploadedBy",
+        "uploadedAtLabel",
+        "isActive",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -551,6 +590,10 @@
     "/staffUsers/{staffId}": {
       "schema": { "$ref": "#/entities/StaffUser" },
       "description": "Verified staff login credentials after Admin OTP verification."
+    },
+    "/galleryPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/GalleryPhoto" },
+      "description": "Parlour work gallery photos uploaded by Admin/Super Admin and synced live to all customers."
     }
   }
 }

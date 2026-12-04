@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,17 +29,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FaceRetouchingNatural
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalFlorist
@@ -75,6 +82,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -262,7 +270,9 @@ fun SlideActionBar(
     isLoading: Boolean = false,
     enabled: Boolean = true,
     includeNavBarsPadding: Boolean = false,
-    testTagPrefix: String = "slide_to_book"
+    testTagPrefix: String = "slide_to_book",
+    originalAmountText: String? = null,
+    savingsBadgeText: String? = null
 ) {
     val density = LocalDensity.current
     var dragFraction by remember { mutableFloatStateOf(0f) }
@@ -296,22 +306,53 @@ fun SlideActionBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = leftSummaryText,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF5A4E53),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = leftSummaryText,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF5A4E53),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!savingsBadgeText.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFE8F5E9),
+                            border = BorderStroke(0.8.dp, Color(0xFF81C784))
+                        ) {
+                            Text(
+                                text = savingsBadgeText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1B5E20),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = rightAmountText,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = HotPinkAccent
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!originalAmountText.isNullOrBlank()) {
+                        Text(
+                            text = originalAmountText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF8E8085),
+                            textDecoration = TextDecoration.LineThrough
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = rightAmountText,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (!originalAmountText.isNullOrBlank()) Color(0xFF2E7D32) else HotPinkAccent
+                    )
+                }
             }
 
             // Interactive Slide Track with Light Green Dynamic Fill
@@ -455,12 +496,16 @@ fun SlideToBookBar(
     totalAmount: Double,
     totalDurationMinutes: Int,
     onSlideCompleted: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    originalAmount: Double? = null,
+    appliedOfferBadge: String? = null
 ) {
     SlideActionBar(
         leftSummaryText = if (selectedCount == 1) "1 Service Selected • $totalDurationMinutes mins"
         else "$selectedCount Services Selected • $totalDurationMinutes mins",
         rightAmountText = "₹${totalAmount.toInt()}",
+        originalAmountText = originalAmount?.takeIf { it > totalAmount }?.let { "₹${it.toInt()}" },
+        savingsBadgeText = appliedOfferBadge,
         idlePrompt = "Slide to Book  >>>",
         releasePrompt = "Release to Book ✓",
         onSlideCompleted = onSlideCompleted,
@@ -817,3 +862,206 @@ fun FullMonthDateCalendar(
         }
     }
 }
+
+/**
+ * 5. Compact Horizontal Date Calendar Strip (~98dp height) with optional expandable Full Month Calendar,
+ * keeping time slots visible immediately below without scrolling.
+ */
+@Composable
+fun CompactDateCalendar(
+    selectedDateKey: String,
+    onDateSelected: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val keyFormatter = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US) }
+    val dayNameFormatter = remember { SimpleDateFormat("EEE", Locale.getDefault()) }
+    val monthShortFormatter = remember { SimpleDateFormat("MMM", Locale.getDefault()) }
+    val monthHeaderFormatter = remember { SimpleDateFormat("MMMM yyyy", Locale.getDefault()) }
+
+    data class CompactDateItem(
+        val dateKey: String,
+        val topLabel: String,
+        val dayNumber: String,
+        val monthShort: String,
+        val isToday: Boolean
+    )
+
+    val upcomingDates = remember {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        (0 until 30).map { offset ->
+            val itemCal = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, offset) }
+            val key = keyFormatter.format(itemCal.time)
+            val label = when (offset) {
+                0 -> "Today"
+                1 -> "Tmrw"
+                else -> dayNameFormatter.format(itemCal.time)
+            }
+            CompactDateItem(
+                dateKey = key,
+                topLabel = label,
+                dayNumber = itemCal.get(Calendar.DAY_OF_MONTH).toString(),
+                monthShort = monthShortFormatter.format(itemCal.time),
+                isToday = offset == 0
+            )
+        }
+    }
+
+    val selectedMonthTitle = remember(selectedDateKey) {
+        val parsed = runCatching { keyFormatter.parse(selectedDateKey) }.getOrNull()
+        if (parsed != null) monthHeaderFormatter.format(parsed)
+        else monthHeaderFormatter.format(Calendar.getInstance().time)
+    }
+
+    var showFullMonth by remember { mutableStateOf(false) }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("compact_date_calendar")
+    ) {
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = SoftPinkCreamCard.copy(alpha = 0.96f)),
+            border = BorderStroke(1.2.dp, RoseGoldBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = null,
+                            tint = HotPinkAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = selectedMonthTitle,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF1E1A1D)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFFFEDF3),
+                        border = BorderStroke(0.9.dp, RoseGoldBorder),
+                        modifier = Modifier
+                            .clickable { showFullMonth = !showFullMonth }
+                            .testTag("compact_calendar_expand_toggle")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (showFullMonth) "Hide Month" else "Full Month",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = HotPinkAccent
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = if (showFullMonth) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (showFullMonth) "Collapse calendar" else "Expand full calendar",
+                                tint = HotPinkAccent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(upcomingDates, key = { it.dateKey }) { item ->
+                        val isSelected = item.dateKey == selectedDateKey
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .width(54.dp)
+                                .height(62.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    when {
+                                        isSelected -> Color(0xFF1E1A1D)
+                                        item.isToday -> Color(0xFFFFEDF3)
+                                        else -> Color.White.copy(alpha = 0.85f)
+                                    }
+                                )
+                                .border(
+                                    width = if (isSelected || item.isToday) 1.3.dp else 1.dp,
+                                    color = when {
+                                        isSelected -> Color(0xFF1E1A1D)
+                                        item.isToday -> HotPinkAccent
+                                        else -> RoseGoldBorder.copy(alpha = 0.7f)
+                                    },
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable { onDateSelected(item.dateKey) }
+                                .testTag("compact_day_${item.dateKey}")
+                        ) {
+                            Text(
+                                text = item.topLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = when {
+                                    isSelected -> Color.White.copy(alpha = 0.85f)
+                                    item.isToday -> HotPinkAccent
+                                    else -> Color(0xFF7A6D72)
+                                },
+                                maxLines = 1
+                            )
+                            Text(
+                                text = item.dayNumber,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = when {
+                                    isSelected -> Color.White
+                                    item.isToday -> HotPinkAccent
+                                    else -> Color(0xFF1E1A1D)
+                                }
+                            )
+                            Text(
+                                text = item.monthShort,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isSelected) Color(0xFFFF80AB) else Color(0xFF8C7D82),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = showFullMonth) {
+            FullMonthDateCalendar(
+                selectedDateKey = selectedDateKey,
+                onDateSelected = { pickedKey ->
+                    onDateSelected(pickedKey)
+                    showFullMonth = false
+                }
+            )
+        }
+    }
+}
+

@@ -27,14 +27,40 @@ jobs:
 
       - name: Accept Android SDK licenses
         run: |
-          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          set +o pipefail
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "Android SDK root: ${SDK_ROOT}"
+          if [ -n "$SDK_ROOT" ] && [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          elif [ -n "$SDK_ROOT" ] && [ -x "$SDK_ROOT/tools/bin/sdkmanager" ]; then
+            yes | "$SDK_ROOT/tools/bin/sdkmanager" --licenses >/dev/null || true
           fi
 
-      - name: Restore project debug keystore for Firebase Sign-In
+      - name: Prepare signing keystore and environment files
         run: |
+          [ -f .env.example ] || touch .env.example
+          [ -f .env ] || cp .env.example .env
+
           if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
             base64 -d debug.keystore.base64 > debug.keystore
+            echo "Restored project debug.keystore from debug.keystore.base64"
+          elif [ ! -f debug.keystore ]; then
+            echo "debug.keystore.base64 not found in repo; generating fallback CI debug.keystore..."
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          if [ -f app/google-services.json ]; then
+            echo "Found app/google-services.json"
+          else
+            echo "::warning::app/google-services.json was not found in the repository."
           fi
 
       - name: Set up Gradle 9.3.1
@@ -43,8 +69,15 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Build Android APK
+        env:
+          GRADLE_OPTS: "-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
         run: |
-          gradle :app:assembleDebug --no-daemon --stacktrace
+          gradle :app:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
+            --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk KhushiBeautyParlour.apk
           ls -lh KhushiBeautyParlour.apk
 
@@ -56,13 +89,36 @@ jobs:
           retention-days: 90
 
       - name: Publish APK to GitHub Releases (latest)
+        id: publish_release
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if ! gh release view latest >/dev/null 2>&1; then
             gh release create latest KhushiBeautyParlour.apk \
+              --target "${GITHUB_SHA}" \
               --title "Khushi Beauty Parlour (Latest Android APK)" \
               --notes "Tap **KhushiBeautyParlour.apk** below to download and install Khushi Beauty Parlour on your Android phone."
           else
             gh release upload latest KhushiBeautyParlour.apk --clobber
           fi
+
+      - name: Add APK Download Links to Summary
+        run: |
+          {
+            echo "## Khushi Beauty Parlour APK Ready!"
+            echo ""
+            if [ "${{ steps.publish_release.outcome }}" = "success" ]; then
+              echo "### Option 1: Direct Download Link (Share with Customers)"
+              echo "https://github.com/${{ github.repository }}/releases/download/latest/KhushiBeautyParlour.apk"
+              echo ""
+              echo "### Option 2: GitHub Releases Page"
+              echo "https://github.com/${{ github.repository }}/releases/tag/latest"
+              echo ""
+            else
+              echo "> GitHub Releases publish was skipped due to repository permissions, **but your APK is ready right below under Artifacts!**"
+              echo ""
+            fi
+            echo "### Download from Artifacts"
+            echo "Scroll down to **Artifacts** on this Summary page and click **\`KhushiBeautyParlour-APK\`**."
+          } >> "$GITHUB_STEP_SUMMARY"

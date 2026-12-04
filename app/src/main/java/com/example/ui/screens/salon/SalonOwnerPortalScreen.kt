@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -40,8 +41,11 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Spa
 import androidx.compose.material.icons.filled.Storefront
@@ -84,19 +88,26 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.model.Booking
+import com.example.domain.model.parseBookingNotesMetadata
 import com.example.domain.model.BookingStatus
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PaymentStatus
 import com.example.domain.model.ServiceItem
 import com.example.domain.model.StaffMember
+import com.example.domain.model.UserRole
 import com.example.ui.components.CloudSyncBanner
 import com.example.ui.components.LuxurySalonBackground
+import com.example.ui.screens.admin.BusinessGalleryManagementTab
 import com.example.ui.screens.admin.ManageServicesAndPricingTab
 import com.example.ui.screens.admin.ManageStaffAndServicesTab
+import com.example.ui.screens.admin.TotalCustomersDirectoryTab
+import com.example.ui.screens.customer.NotificationBellButton
+import com.example.ui.screens.customer.RoleNotificationsDialog
 import com.example.ui.theme.RoseContainer
 import com.example.ui.theme.RosePrimary
 import com.example.ui.theme.SlotAvailableGreen
@@ -107,6 +118,8 @@ import java.util.Locale
 
 private enum class AdminPortalTab(val label: String, val icon: ImageVector) {
     DAILY("Daily Desk", Icons.Default.Storefront),
+    CUSTOMERS("Customers", Icons.Default.People),
+    GALLERY("Business Gallery", Icons.Default.PhotoLibrary),
     SERVICES("Services & Price", Icons.Default.Spa),
     STAFF("Staff & Services", Icons.Default.Group)
 }
@@ -123,9 +136,14 @@ fun SalonOwnerPortalScreen(
     modifier: Modifier = Modifier
 ) {
     val parlourSettings by viewModel.parlourSettings.collectAsState()
+    val allNotifications by viewModel.notifications.collectAsState()
     var activeTab by remember { mutableStateOf(AdminPortalTab.DAILY) }
     var showWalkInDialog by remember { mutableStateOf(false) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
     val actorName = parlourSettings.simpleAdminName.ifBlank { "Admin" }
+    val adminUnreadCount = remember(allNotifications) {
+        viewModel.getNotificationsForRole(UserRole.SALON_OWNER).count { !it.isRead }
+    }
 
     LuxurySalonBackground(modifier = modifier) {
         Column(
@@ -163,20 +181,29 @@ fun SalonOwnerPortalScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
-                        onClick = {
-                            viewModel.logout()
-                            onLogout()
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("simple_admin_logout_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                            contentDescription = "Logout",
-                            tint = Color.White
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        NotificationBellButton(
+                            unreadCount = adminUnreadCount,
+                            onClick = { showNotificationsDialog = true },
+                            isDarkHeader = true,
+                            showLabel = false,
+                            modifier = Modifier.testTag("admin_notifications_button")
                         )
+                        IconButton(
+                            onClick = {
+                                viewModel.logout()
+                                onLogout()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("simple_admin_logout_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                contentDescription = "Logout",
+                                tint = Color.White
+                            )
+                        }
                     }
                 }
             }
@@ -274,7 +301,17 @@ fun SalonOwnerPortalScreen(
                         actorRole = actorName,
                         allowCancelBooking = parlourSettings.allowAdminCancelBooking,
                         allowCollectPayment = parlourSettings.allowAdminCollectPayment,
-                        onOpenWalkInDialog = { showWalkInDialog = true }
+                        onOpenWalkInDialog = { showWalkInDialog = true },
+                        onOpenTotalCustomers = { activeTab = AdminPortalTab.CUSTOMERS }
+                    )
+                    AdminPortalTab.CUSTOMERS -> TotalCustomersDirectoryTab(
+                        viewModel = viewModel,
+                        actorRole = actorName,
+                        onOpenWalkIn = { showWalkInDialog = true }
+                    )
+                    AdminPortalTab.GALLERY -> BusinessGalleryManagementTab(
+                        viewModel = viewModel,
+                        actorRole = actorName
                     )
                     AdminPortalTab.SERVICES -> ManageServicesAndPricingTab(
                         viewModel = viewModel,
@@ -296,6 +333,14 @@ fun SalonOwnerPortalScreen(
             onDismiss = { showWalkInDialog = false }
         )
     }
+
+    if (showNotificationsDialog) {
+        RoleNotificationsDialog(
+            viewModel = viewModel,
+            role = UserRole.SALON_OWNER,
+            onDismiss = { showNotificationsDialog = false }
+        )
+    }
 }
 
 /**
@@ -310,11 +355,14 @@ fun DailyOperationsDeskContent(
     allowCancelBooking: Boolean,
     allowCollectPayment: Boolean,
     onOpenWalkInDialog: () -> Unit,
+    onOpenTotalCustomers: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val bookings by viewModel.bookings.collectAsState()
     val staffList by viewModel.staffList.collectAsState()
+    val customers by viewModel.customers.collectAsState()
+    val savedCustomerCount = remember(customers) { customers.count { it.accountStatus != "GUEST" } }
 
     val todayStr = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
     var deskSubTab by remember { mutableStateOf("Bookings") } // Bookings | Kamai
@@ -404,6 +452,84 @@ fun DailyOperationsDeskContent(
                         KamaiMiniPill("Cash", "₹${aajCash.toInt()}", Color(0xFFE8F5E9), Color(0xFF1B5E20), Modifier.weight(1f))
                         KamaiMiniPill("UPI/Online", "₹${aajUpi.toInt()}", Color(0xFFE3F2FD), Color(0xFF0D47A1), Modifier.weight(1f))
                         KamaiMiniPill("Pending", "₹${pendingPaymentTotal.toInt()}", Color(0xFFFFF3E0), Color(0xFFE65100), Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // 1B. Prominent "Total Customers" Button (Admin & Super Admin Only)
+        if (onOpenTotalCustomers != null) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.2.dp, Color(0xFFF3D5DF)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenTotalCustomers)
+                        .testTag("dashboard_total_customers_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(RoseContainer)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.People,
+                                    contentDescription = "Total Customers",
+                                    tint = RosePrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Total Customers",
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF1E1A1D)
+                                )
+                                Text(
+                                    text = "$savedCustomerCount connected customers • View details, join date & notes",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF7A6D72),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = RosePrimary
+                            ) {
+                                Text(
+                                    text = "$savedCustomerCount",
+                                    color = Color.White,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Open Total Customers",
+                                tint = RosePrimary
+                            )
+                        }
                     }
                 }
             }
@@ -756,6 +882,7 @@ private fun DeskBookingCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("${booking.date} • ${booking.timeSlot}", fontSize = 12.sp, color = Color(0xFF5A5255))
+                val adminParsedNotes = remember(booking.notes) { parseBookingNotesMetadata(booking.notes) }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -769,7 +896,49 @@ private fun DeskBookingCard(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
-                    Text("₹${booking.amount.toInt()}", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF1E1A1D))
+                    if (adminParsedNotes.hasOfferDiscount && adminParsedNotes.originalAmount > booking.amount.toInt()) {
+                        Text(
+                            text = "₹${adminParsedNotes.originalAmount}",
+                            fontSize = 12.sp,
+                            color = Color(0xFF8E8085),
+                            textDecoration = TextDecoration.LineThrough
+                        )
+                    }
+                    Text(
+                        text = "₹${booking.amount.toInt()}",
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (adminParsedNotes.hasOfferDiscount) Color(0xFF2E7D32) else Color(0xFF1E1A1D)
+                    )
+                }
+            }
+
+            val ownerParsedNotes = remember(booking.notes) { parseBookingNotesMetadata(booking.notes) }
+            if (ownerParsedNotes.hasOfferDiscount) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFE8F5E9),
+                    border = BorderStroke(1.dp, Color(0xFF81C784)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.LocalOffer,
+                            contentDescription = "Offer Discount",
+                            tint = Color(0xFF2E7D32),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Offer: ${ownerParsedNotes.offerCodeAndTitle} • Discount ₹${ownerParsedNotes.discountAmount}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1B5E20)
+                        )
+                    }
                 }
             }
 

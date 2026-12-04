@@ -246,6 +246,25 @@ service cloud.firestore {
         data.allowAdminCancelBooking is bool &&
         data.allowAdminCollectPayment is bool &&
         isValidEmailList(data.adminEmails, 10) &&
+        (!('aboutBio' in data) || (data.aboutBio is string && data.aboutBio.size() <= 600)) &&
+        (!('parlourAddress' in data) || (data.parlourAddress is string && data.parlourAddress.size() <= 250)) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidGalleryPhoto(data) {
+      return data.photoKey is string && data.photoKey.size() >= 4 && data.photoKey.size() <= 64 &&
+        data.numericId is int && data.numericId >= 1 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+        data.caption is string && data.caption.size() <= 400 &&
+        data.imageBase64 is string && data.imageBase64.size() <= 350000 &&
+        data.imageUrl is string && data.imageUrl.size() <= 500 &&
+        data.imageRes is int && data.imageRes >= 0 &&
+        data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 100 &&
+        data.uploadedAtLabel is string && data.uploadedAtLabel.size() <= 60 &&
+        data.isActive is bool &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -679,7 +698,7 @@ service cloud.firestore {
           'adminLoginPhone', 'adminPasswordHash',
           'superAdminLoginPhone', 'superAdminPasswordHash',
           'allowAdminCancelBooking', 'allowAdminCollectPayment',
-          'adminEmails', 'updatedAt'
+          'adminEmails', 'aboutBio', 'parlourAddress', 'updatedAt'
         ]);
 
       allow delete: if false;
@@ -880,6 +899,44 @@ service cloud.firestore {
         );
 
       allow delete: if isSignedIn() && isValidId(staffId) && isAdmin();
+    }
+
+    // Parlour Work Gallery Photos — Public read for active showcase photos; Admin & Delegated Admin manage
+    match /galleryPhotos/{photoId} {
+      allow get: if isValidId(photoId) && (
+        existing().isActive == true || isAdminOrDelegatedAdmin()
+      );
+      allow list: if existing().isActive == true || isParlourAdminToken();
+
+      allow create: if isSignedIn() &&
+        isValidId(photoId) &&
+        isValidGalleryPhoto(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        isAdminOrDelegatedAdmin() &&
+        incoming().keys().hasAll([
+          'photoKey', 'numericId', 'title', 'category', 'caption',
+          'imageBase64', 'imageUrl', 'imageRes', 'uploadedBy', 'uploadedAtLabel',
+          'isActive', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'photoKey', 'numericId', 'title', 'category', 'caption',
+          'imageBase64', 'imageUrl', 'imageRes', 'uploadedBy', 'uploadedAtLabel',
+          'isActive', 'createdByUid', 'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isValidId(photoId) &&
+        isValidGalleryPhoto(incoming()) &&
+        incoming().photoKey == existing().photoKey &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        isAdminOrDelegatedAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'caption', 'imageBase64', 'imageUrl', 'imageRes',
+          'uploadedBy', 'uploadedAtLabel', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidId(photoId) && isAdminOrDelegatedAdmin();
     }
   }
 }

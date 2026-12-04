@@ -31,16 +31,21 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,11 +60,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.model.Booking
-import com.example.ui.components.FullMonthDateCalendar
+import com.example.domain.model.parseBookingNotesMetadata
+import com.example.ui.components.CompactDateCalendar
 import com.example.ui.components.KhushiButton
 import com.example.ui.components.KhushiTextField
 import com.example.ui.components.LuxurySalonBackground
@@ -93,15 +100,23 @@ fun BookingSlotScreen(
     val selectedServices by viewModel.selectedServices.collectAsState()
     val servicesToBook = selectedServices.ifEmpty { listOfNotNull(activeService) }
 
-    val staffList by viewModel.staffList.collectAsState()
     val selectedDate by viewModel.selectedDate.collectAsState()
-    val selectedStaffId by viewModel.selectedStaffId.collectAsState()
     val availableSlots by viewModel.availableSlots.collectAsState()
     val selectedSlot by viewModel.selectedSlot.collectAsState()
     val notes by viewModel.customerNotes.collectAsState()
+    val serviceAddress by viewModel.serviceAddress.collectAsState()
+    val appliedPromoCode by viewModel.appliedPromoCode.collectAsState()
+    val offerCoupons by viewModel.offerCoupons.collectAsState()
     val parlourSettings by viewModel.parlourSettings.collectAsState()
 
+    val isMehndiBooking = viewModel.isMehndiBooking(servicesToBook)
     var validationError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(isMehndiBooking) {
+        if (isMehndiBooking) {
+            viewModel.prefillServiceAddressFromProfile()
+        }
+    }
 
     val formattedDateHeading = remember(selectedDate) {
         val parsed = runCatching {
@@ -131,6 +146,8 @@ fun BookingSlotScreen(
     }
 
     val subtotal = servicesToBook.sumOf { it.price }
+    val discountAmt = viewModel.calculateDiscountAmount(subtotal, appliedPromoCode, offerCoupons)
+    val finalTotal = (subtotal - discountAmt).coerceAtLeast(0.0)
     val totalDuration = servicesToBook.sumOf { it.durationMinutes }
 
     LuxurySalonBackground(modifier = modifier.fillMaxSize()) {
@@ -181,7 +198,7 @@ fun BookingSlotScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                    .padding(horizontal = 24.dp, vertical = 8.dp)
             ) {
                 StepIndicatorItem(number = "1", label = "Services", isCompleted = true, isActive = false)
                 StepIndicatorLine(isCompleted = true)
@@ -214,12 +231,44 @@ fun BookingSlotScreen(
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF1E1A1D)
                         )
-                        Text(
-                            text = "$totalDuration mins • ₹${subtotal.toInt()}",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = RosePrimary
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "$totalDuration mins • ",
+                                fontSize = 12.sp,
+                                color = Color(0xFF7D7075)
+                            )
+                            if (discountAmt > 0) {
+                                Text(
+                                    text = "₹${subtotal.toInt()}",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF8E8085),
+                                    textDecoration = TextDecoration.LineThrough
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                            }
+                            Text(
+                                text = "₹${finalTotal.toInt()}",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (discountAmt > 0) Color(0xFF2E7D32) else RosePrimary
+                            )
+                        }
+                    }
+                    if (discountAmt > 0 && !appliedPromoCode.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFE8F5E9),
+                            border = BorderStroke(0.8.dp, Color(0xFF81C784))
+                        ) {
+                            Text(
+                                text = "✓ Offer $appliedPromoCode Applied • Saving ₹${discountAmt.toInt()}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1B5E20),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
 
@@ -282,117 +331,35 @@ fun BookingSlotScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // 1. Full Monthly Calendar (Today & Future Dates Only)
+            // 1. Compact Date Calendar (horizontal strip + expandable full month so time slots stay visible immediately)
             Text(
                 text = "1. Select Date",
-                fontSize = 15.sp,
+                fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF1E1A1D),
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            FullMonthDateCalendar(
+            CompactDateCalendar(
                 selectedDateKey = selectedDate,
                 onDateSelected = { viewModel.setSelectedDate(it) },
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // 2. Stylist Selection (Optional)
+            // 2. Select Time Slot (visible immediately without scrolling)
             Text(
-                text = "2. Preferred Stylist (Optional)",
-                fontSize = 15.sp,
+                text = "2. Select Time Slot",
+                fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF1E1A1D),
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                item {
-                    val isSelected = selectedStaffId == null
-                    Surface(
-                        color = if (isSelected) Color(0xFFFFF3E0) else SoftPinkCreamCard,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(
-                            1.2.dp,
-                            if (isSelected) Color(0xFFE65100) else RoseGoldBorder
-                        ),
-                        modifier = Modifier.clickable { viewModel.setSelectedStaffId(null) }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                        ) {
-                            Text(
-                                text = "Any Available Stylist",
-                                fontSize = 13.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) Color(0xFFE65100) else Color(0xFF1E1A1D)
-                            )
-                        }
-                    }
-                }
-
-                items(staffList.filter { it.isApproved }) { staff ->
-                    val isSelected = selectedStaffId == staff.id
-                    Surface(
-                        color = if (isSelected) RoseContainer else SoftPinkCreamCard,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(
-                            1.2.dp,
-                            if (isSelected) HotPinkAccent else RoseGoldBorder
-                        ),
-                        modifier = Modifier
-                            .clickable { viewModel.setSelectedStaffId(staff.id) }
-                            .testTag("staff_chip_${staff.id}")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(RosePrimary.copy(alpha = 0.15f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = staff.fullName.take(1),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = RosePrimary
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = staff.fullName,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) RosePrimary else MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "${staff.rating} ★",
-                                    fontSize = 11.sp,
-                                    color = RoseGoldSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                 SlotSelector(
@@ -407,6 +374,64 @@ fun BookingSlotScreen(
             }
 
             Spacer(modifier = Modifier.height(18.dp))
+
+            if (isMehndiBooking) {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = SoftPinkCreamCard.copy(alpha = 0.98f)),
+                    border = BorderStroke(1.4.dp, HotPinkAccent.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = HotPinkAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Mehndi Service Address (Compulsory *)",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1E1A1D)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Mehndi booking ke liye apna complete home / venue address daalna zaroori hai.",
+                            fontSize = 12.sp,
+                            color = Color(0xFF6B5D62)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = serviceAddress,
+                            onValueChange = {
+                                viewModel.setServiceAddress(it)
+                                validationError = null
+                            },
+                            label = { Text("Complete Address *") },
+                            placeholder = { Text("House No., Gali/Colony, Landmark, City") },
+                            minLines = 2,
+                            maxLines = 3,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = HotPinkAccent,
+                                unfocusedBorderColor = RoseGoldBorder,
+                                focusedContainerColor = Color.White,
+                                unfocusedContainerColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("mehndi_address_input")
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
 
             // Optional Notes
             Text(
@@ -441,15 +466,26 @@ fun BookingSlotScreen(
         // Bottom Sticky Slide CTA -> [7. Booking Summary] with Light Green Fill
         SlideActionBar(
             leftSummaryText = if (selectedSlot != null) "$selectedDate • $selectedSlot" else "Pick an available time slot",
-            rightAmountText = "₹${subtotal.toInt()}",
+            rightAmountText = "₹${finalTotal.toInt()}",
+            originalAmountText = if (discountAmt > 0) "₹${subtotal.toInt()}" else null,
+            savingsBadgeText = if (discountAmt > 0 && !appliedPromoCode.isNullOrBlank()) {
+                "✓ $appliedPromoCode • Saved ₹${discountAmt.toInt()}"
+            } else null,
             idlePrompt = "Slide to Continue  >>>",
             releasePrompt = "Release to Continue ✓",
             onSlideCompleted = {
-                if (selectedSlot.isNullOrBlank()) {
-                    validationError = "Please select an available time slot before continuing."
-                } else {
-                    validationError = null
-                    onProceedToSummary()
+                val cleanMehndiAddress = viewModel.sanitizeCustomerAddress(serviceAddress)
+                when {
+                    selectedSlot.isNullOrBlank() -> {
+                        validationError = "Please select an available time slot before continuing."
+                    }
+                    isMehndiBooking && cleanMehndiAddress.length < 8 -> {
+                        validationError = "Mehndi booking ke liye apna complete address daalna compulsory hai."
+                    }
+                    else -> {
+                        validationError = null
+                        onProceedToSummary()
+                    }
                 }
             },
             includeNavBarsPadding = true,
@@ -468,8 +504,12 @@ fun BookingConfirmationScreen(
     booking: Booking?,
     onNavigateToHome: () -> Unit,
     onNavigateToBookings: () -> Unit,
+    parlourName: String = "Khushi Beauty Parlour",
+    parlourAddress: String = "Khushi Beauty Parlour, Hathras, Uttar Pradesh",
+    parlourMapsUrl: String = "",
     modifier: Modifier = Modifier
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     LuxurySalonBackground(modifier = modifier) {
         Column(
             modifier = Modifier
@@ -540,23 +580,67 @@ fun BookingConfirmationScreen(
                         .testTag("booking_id_summary_card")
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val parsedNotes = remember(booking?.notes) {
+                            parseBookingNotesMetadata(booking?.notes.orEmpty())
+                        }
                         ConfirmRow("Booking ID", "#${booking?.bookingRef ?: "KB-1001"}", HotPinkAccent)
                         ConfirmRow("Service(s)", booking?.serviceName ?: "Beauty Service")
                         ConfirmRow("Date & Slot", "${booking?.date.orEmpty()} at ${booking?.timeSlot.orEmpty()}", HotPinkAccent)
                         ConfirmRow("Stylist", booking?.staffName ?: "Assigned at Parlour")
+                        if (parsedNotes.mehndiAddress.isNotBlank()) {
+                            ConfirmRow("Mehndi Address", parsedNotes.mehndiAddress, HotPinkAccent)
+                        }
+                        if (parsedNotes.hasOfferDiscount) {
+                            if (parsedNotes.originalAmount > 0) {
+                                ConfirmRow("Original Price", "₹${parsedNotes.originalAmount}")
+                            }
+                            ConfirmRow("Offer Applied", parsedNotes.offerCodeAndTitle, Color(0xFF2E7D32))
+                            ConfirmRow("Discount Saved", "- ₹${parsedNotes.discountAmount}", Color(0xFF2E7D32))
+                        }
                         ConfirmRow("Payment", "${booking?.paymentMethod?.name ?: "CASH"} (${booking?.paymentStatus?.name ?: "PENDING"})")
                         HorizontalDivider(color = RoseGoldBorder.copy(alpha = 0.45f))
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(text = "Total Payable", color = Color(0xFF1E1A1D), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text(
-                                text = "₹${booking?.amount?.toInt() ?: 0}",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 17.sp,
-                                color = HotPinkAccent
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (parsedNotes.originalAmount > (booking?.amount?.toInt() ?: 0)) {
+                                    Text(
+                                        text = "₹${parsedNotes.originalAmount}",
+                                        fontSize = 13.sp,
+                                        color = Color(0xFF8E8085),
+                                        textDecoration = TextDecoration.LineThrough
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Text(
+                                    text = "₹${booking?.amount?.toInt() ?: 0}",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 17.sp,
+                                    color = if (parsedNotes.hasOfferDiscount) Color(0xFF2E7D32) else HotPinkAccent
+                                )
+                            }
+                        }
+                        if (parsedNotes.hasOfferDiscount) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFE8F5E9),
+                                border = BorderStroke(1.dp, Color(0xFF81C784)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("confirmation_offer_savings_banner")
+                            ) {
+                                Text(
+                                    text = "✓ You saved ₹${parsedNotes.discountAmount} with ${parsedNotes.offerCodeAndTitle}!",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1B5E20),
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -564,32 +648,63 @@ fun BookingConfirmationScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = SoftPinkCreamAlt.copy(alpha = 0.95f)),
-                    border = BorderStroke(1.dp, RoseGoldBorder),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = SoftPinkCreamAlt.copy(alpha = 0.96f)),
+                    border = BorderStroke(1.2.dp, RoseGoldBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.padding(14.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.LocationOn,
-                            contentDescription = null,
-                            tint = HotPinkAccent,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = HotPinkAccent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = parlourName,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = Color(0xFF1E1A1D)
+                                )
+                                Text(
+                                    text = parlourAddress.ifBlank { "Khushi Beauty Parlour, Hathras, Uttar Pradesh" },
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF6B5D62)
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                com.example.notifications.ParlourNotificationHelper.openParlourDirections(
+                                    context = context,
+                                    parlourName = parlourName,
+                                    parlourAddress = parlourAddress,
+                                    customMapsUrl = parlourMapsUrl
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("confirmation_directions_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Khushi Beauty Parlour",
+                                text = "Get Directions on Google Maps",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.5.sp
-                            )
-                            Text(
-                                text = "We look forward to welcoming you!",
-                                fontSize = 11.5.sp,
-                                color = Color(0xFF6B5D62)
                             )
                         }
                     }

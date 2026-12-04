@@ -653,6 +653,552 @@ class CustomerFeaturesUnitTest {
         repo.resetPortalSecurityState()
         repo.setPinTestingEnabled(true)
     }
+
+    @Test
+    fun testCompulsoryCustomerProfileEmailPersistenceAndMehndiAddress() = kotlinx.coroutines.test.runTest {
+        val repo = com.example.data.repository.ParlourRepository.getInstance()
+        val memoryStore = com.example.data.persistence.InMemoryParlourStore()
+        val storage = com.example.data.persistence.LocalParlourStorage(memoryStore)
+        repo.attachStorage(storage)
+
+        // 1. Legacy "Khushi Beauty Parlour" address is sanitized to blank (never auto-filled)
+        assertEquals("", repo.sanitizeCustomerAddress("Khushi Beauty Parlour"))
+        assertEquals("", repo.sanitizeCustomerAddress("Khushi Beauty Parlour, Hathras"))
+        assertEquals("House 22, Saket Colony, Hathras", repo.sanitizeCustomerAddress("House 22, Saket Colony, Hathras"))
+
+        // 2. Profile without email is incomplete; saving Name + 10-digit Phone + Email marks it complete & persists across reload
+        val testPhone = "9123456789"
+        val incomplete = repo.completeFirstTimeCustomerName(testPhone, "Anjali Sharma", email = "")
+        assertFalse(repo.isCustomerProfileComplete(incomplete))
+        assertEquals("", incomplete.address)
+
+        val complete = repo.completeFirstTimeCustomerName(testPhone, "Anjali Sharma", email = "anjali.sharma@gmail.com")
+        assertTrue(repo.isCustomerProfileComplete(complete))
+        assertTrue(repo.hasCompleteCustomerProfileForPhone(testPhone))
+        assertEquals("anjali.sharma@gmail.com", complete.email)
+        assertEquals("", complete.address)
+
+        // Simulate app restart by re-attaching the same persisted store -> email must NOT disappear
+        repo.attachStorage(storage)
+        assertEquals("Anjali Sharma", repo.currentCustomer.value?.fullName)
+        assertEquals("anjali.sharma@gmail.com", repo.currentCustomer.value?.email)
+        assertEquals("", repo.currentCustomer.value?.address)
+
+        // 3. Mehndi booking rejects blank / short / default parlour address
+        val mehndiService = repo.services.value.first { repo.isMehndiService(it) }
+        val staffId = repo.staffList.value.first().id
+
+        val noAddressRes = repo.createMultiServiceBooking(
+            customerId = complete.id,
+            services = listOf(mehndiService),
+            staffId = staffId,
+            date = "2026-12-18",
+            timeSlot = "11:00 AM",
+            paymentMethod = com.example.domain.model.PaymentMethod.UPI,
+            notes = "",
+            serviceAddress = ""
+        )
+        assertTrue(noAddressRes.isFailure)
+
+        val parlourAddressRes = repo.createMultiServiceBooking(
+            customerId = complete.id,
+            services = listOf(mehndiService),
+            staffId = staffId,
+            date = "2026-12-18",
+            timeSlot = "11:00 AM",
+            paymentMethod = com.example.domain.model.PaymentMethod.UPI,
+            notes = "",
+            serviceAddress = "Khushi Beauty Parlour, Hathras"
+        )
+        assertTrue(parlourAddressRes.isFailure)
+
+        // 4. Mehndi booking succeeds with real home/venue address and records it in booking notes
+        val validMehndiRes = repo.createMultiServiceBooking(
+            customerId = complete.id,
+            services = listOf(mehndiService),
+            staffId = staffId,
+            date = "2026-12-18",
+            timeSlot = "11:00 AM",
+            paymentMethod = com.example.domain.model.PaymentMethod.UPI,
+            notes = "Bridal full hand",
+            serviceAddress = "House 18, Aligarh Road, Hathras"
+        )
+        assertTrue(validMehndiRes.isSuccess)
+        val mehndiBooking = validMehndiRes.getOrThrow()
+        assertTrue(mehndiBooking.notes.contains("Mehndi Address: House 18, Aligarh Road, Hathras"))
+        assertTrue(mehndiBooking.notes.contains("Bridal full hand"))
+        assertEquals("House 18, Aligarh Road, Hathras", repo.currentCustomer.value?.address)
+
+        // 5. Non-Mehndi service booking succeeds without requiring an address
+        val nonMehndiService = repo.services.value.first { !repo.isMehndiService(it) }
+        val nonMehndiRes = repo.createMultiServiceBooking(
+            customerId = complete.id,
+            services = listOf(nonMehndiService),
+            staffId = staffId,
+            date = "2026-12-19",
+            timeSlot = "02:00 PM",
+            paymentMethod = com.example.domain.model.PaymentMethod.CASH,
+            notes = "",
+            serviceAddress = ""
+        )
+        assertTrue(nonMehndiRes.isSuccess)
+    }
+
+    @Test
+    fun testLiveOfferDiscountCalculationAndBookingMetadataParsing() = kotlinx.coroutines.test.runTest {
+        val repo = com.example.data.repository.ParlourRepository.getInstance()
+        val vm = com.example.ui.viewmodel.ParlourViewModel(repo)
+        val service = repo.services.value.first { !repo.isMehndiService(it) && it.price >= 500.0 }
+        val staffId = repo.staffList.value.first().id
+
+        // 1. Applying an active offer updates appliedPromoCode immediately and computes live discount
+        val applied = vm.applyPromoCode("GLOW10")
+        assertTrue(applied)
+        assertEquals("GLOW10", vm.appliedPromoCode.value)
+        assertEquals(10, vm.getAppliedDiscountPercent())
+
+        val expectedDiscount = kotlin.math.round(service.price * 0.10)
+        assertEquals(expectedDiscount, vm.calculateDiscountAmount(service.price), 0.01)
+
+        // 2. Switching offers immediately recalculates live discount
+        val switched = vm.applyPromoCode("BRIDAL20")
+        assertTrue(switched)
+        assertEquals("BRIDAL20", vm.appliedPromoCode.value)
+        val expected20Discount = kotlin.math.round(service.price * 0.20)
+        assertEquals(expected20Discount, vm.calculateDiscountAmount(service.price), 0.01)
+
+        // 3. Creating a booking persists discounted total + structured offer & discount details
+        val bookingRes = repo.createMultiServiceBooking(
+            customerId = repo.currentCustomer.value?.id ?: 1L,
+            services = listOf(service),
+            staffId = staffId,
+            date = "2026-12-22",
+            timeSlot = "03:00 PM",
+            paymentMethod = com.example.domain.model.PaymentMethod.UPI,
+            notes = "Keep it natural",
+            promoCode = "BRIDAL20",
+            discountAmount = expected20Discount
+        )
+        assertTrue(bookingRes.isSuccess)
+        val booking = bookingRes.getOrThrow()
+        assertEquals(service.price - expected20Discount, booking.amount, 0.01)
+
+        val parsed = com.example.domain.model.parseBookingNotesMetadata(booking.notes)
+        assertTrue(parsed.hasOfferDiscount)
+        assertTrue(parsed.offerCodeAndTitle.contains("BRIDAL20"))
+        assertEquals(expected20Discount.toInt(), parsed.discountAmount)
+        assertEquals(service.price.toInt(), parsed.originalAmount)
+        assertEquals("Keep it natural", parsed.customerNotes)
+    }
+
+    @Test
+    fun testCustomerDirectoryFiltersAndHighestPayingSort() {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val calOld = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_MONTH, -45) }
+        val oldDate = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(calOld.time)
+
+        val c1 = com.example.domain.model.Customer(
+            id = 101L,
+            fullName = "Ritu Verma",
+            phone = "9811000001",
+            email = "ritu@gmail.com",
+            address = "Saket Colony, Hathras",
+            createdAt = today,
+            accountStatus = "ACTIVE"
+        )
+        val c2 = com.example.domain.model.Customer(
+            id = 102L,
+            fullName = "Sonal Gupta",
+            phone = "9811000002",
+            email = "sonal@gmail.com",
+            address = "Civil Lines, Aligarh",
+            createdAt = oldDate,
+            accountStatus = "ACTIVE"
+        )
+
+        val bookings = listOf(
+            com.example.domain.model.Booking(
+                id = 9001L,
+                bookingRef = "KB-9001",
+                customerId = 101L,
+                customerName = "Ritu Verma",
+                customerPhone = "9811000001",
+                serviceId = 101L,
+                serviceName = "Facial",
+                serviceDurationMinutes = 45,
+                staffId = 1L,
+                staffName = "Khushi",
+                date = today,
+                timeSlot = "11:00 AM",
+                status = com.example.domain.model.BookingStatus.COMPLETED,
+                paymentMethod = com.example.domain.model.PaymentMethod.UPI,
+                paymentStatus = com.example.domain.model.PaymentStatus.PAID,
+                amount = 1500.0
+            ),
+            com.example.domain.model.Booking(
+                id = 9002L,
+                bookingRef = "KB-9002",
+                customerId = 102L,
+                customerName = "Sonal Gupta",
+                customerPhone = "9811000002",
+                serviceId = 101L,
+                serviceName = "Bridal Makeup",
+                serviceDurationMinutes = 120,
+                staffId = 1L,
+                staffName = "Khushi",
+                date = oldDate,
+                timeSlot = "02:00 PM",
+                status = com.example.domain.model.BookingStatus.COMPLETED,
+                paymentMethod = com.example.domain.model.PaymentMethod.CASH,
+                paymentStatus = com.example.domain.model.PaymentStatus.PAID,
+                amount = 8500.0
+            )
+        )
+
+        val rows = com.example.ui.screens.admin.buildCustomerDirectoryRows(listOf(c1, c2), bookings)
+        assertEquals(2, rows.size)
+
+        // Highest paying sort puts Sonal (₹8500) before Ritu (₹1500)
+        val highestPaying = com.example.ui.screens.admin.filterAndSortCustomerDirectory(
+            rows = rows,
+            searchQuery = "",
+            dateFilter = com.example.ui.screens.admin.CustomerDateFilter.ALL,
+            exactDateFilter = null,
+            locationFilter = "All",
+            sortOption = com.example.ui.screens.admin.CustomerSortOption.HIGHEST_PAYING
+        )
+        assertEquals("Sonal Gupta", highestPaying.first().customer.fullName)
+        assertEquals(8500.0, highestPaying.first().totalPaidAmount, 0.01)
+
+        // Today date filter returns only Ritu Verma
+        val joinedToday = com.example.ui.screens.admin.filterAndSortCustomerDirectory(
+            rows = rows,
+            searchQuery = "",
+            dateFilter = com.example.ui.screens.admin.CustomerDateFilter.TODAY,
+            exactDateFilter = null,
+            locationFilter = "All",
+            sortOption = com.example.ui.screens.admin.CustomerSortOption.NEWEST_JOINED
+        )
+        assertEquals(1, joinedToday.size)
+        assertEquals("Ritu Verma", joinedToday.first().customer.fullName)
+
+        // Location filter matches Aligarh
+        val aligarhOnly = com.example.ui.screens.admin.filterAndSortCustomerDirectory(
+            rows = rows,
+            searchQuery = "",
+            dateFilter = com.example.ui.screens.admin.CustomerDateFilter.ALL,
+            exactDateFilter = null,
+            locationFilter = "Aligarh",
+            sortOption = com.example.ui.screens.admin.CustomerSortOption.NEWEST_JOINED
+        )
+        assertEquals(1, aligarhOnly.size)
+        assertEquals("Sonal Gupta", aligarhOnly.first().customer.fullName)
+    }
+
+    @Test
+    fun testNotificationsRemindersAndBusinessGallerySync() = kotlinx.coroutines.test.runTest {
+        val repo = com.example.data.repository.ParlourRepository.getInstance()
+        val memoryStore = com.example.data.persistence.InMemoryParlourStore()
+        val storage = com.example.data.persistence.LocalParlourStorage(memoryStore)
+        repo.attachStorage(storage)
+
+        // 1. Adding an offer creates a broadcast notification for Customers, Staff & Admin
+        val offerBefore = repo.notifications.value.size
+        repo.addOfferCoupon("FESTIVE30", "Festive Glow 30%", 30, "All", "31 Dec", 500.0, "Flat 30% OFF")
+        assertTrue(repo.notifications.value.size > offerBefore)
+        assertTrue(repo.getNotificationsForRole(com.example.domain.model.UserRole.CUSTOMER).any { it.message.contains("FESTIVE30") })
+        assertTrue(repo.getNotificationsForRole(com.example.domain.model.UserRole.ADMIN).any { it.message.contains("FESTIVE30") })
+        repo.offerCoupons.value.firstOrNull { it.code == "FESTIVE30" }?.let { repo.deleteOfferCoupon(it.id) }
+
+        // 2. Upcoming appointment reminder computes 2-hour urgent & 1-day reminder stages accurately
+        val nowMs = System.currentTimeMillis()
+        val in90MinsCal = java.util.Calendar.getInstance().apply { timeInMillis = nowMs + 90L * 60L * 1000L }
+        val dateFmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val timeFmt = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.US)
+        val soonBooking = com.example.domain.model.Booking(
+            id = 7777L,
+            bookingRef = "KB-7777",
+            customerId = 1L,
+            customerName = "Priya Sharma",
+            customerPhone = "9811233445",
+            serviceId = 101L,
+            serviceName = "Bridal Makeup",
+            serviceDurationMinutes = 120,
+            staffId = 1L,
+            staffName = "Khushi",
+            date = dateFmt.format(in90MinsCal.time),
+            timeSlot = timeFmt.format(in90MinsCal.time),
+            status = com.example.domain.model.BookingStatus.CONFIRMED,
+            paymentMethod = com.example.domain.model.PaymentMethod.UPI,
+            paymentStatus = com.example.domain.model.PaymentStatus.PENDING,
+            amount = 4999.0
+        )
+        val reminders = com.example.notifications.ParlourNotificationHelper.computeUpcomingReminders(
+            bookings = listOf(soonBooking),
+            nowMillis = nowMs
+        )
+        assertEquals(1, reminders.size)
+        assertTrue(reminders.first().isUrgentTwoHourWindow)
+
+        // 3. Business About bio & Gallery Photo upload/delete persist cleanly
+        val origSettings = repo.parlourSettings.value
+        repo.updateParlourAbout(
+            aboutBio = "Best bridal studio in Hathras since 2018.",
+            parlourAddress = "Main Market, Hathras, UP",
+            actorRole = "Super Admin"
+        )
+        assertEquals("Best bridal studio in Hathras since 2018.", repo.parlourSettings.value.aboutBio)
+        assertEquals("Main Market, Hathras, UP", repo.parlourSettings.value.parlourAddress)
+
+        val photo = repo.addGalleryPhoto(
+            title = "HD Dulhan Look",
+            category = "Bridal",
+            caption = "Real bride makeover",
+            imageBase64 = "dGVzdF9pbWFnZQ==",
+            uploadedBy = "Admin"
+        )
+        assertTrue(repo.galleryPhotos.value.any { it.id == photo.id && it.title == "HD Dulhan Look" })
+        assertTrue(storage.loadGalleryPhotos()?.any { it.id == photo.id } == true)
+
+        repo.deleteGalleryPhoto(photo.id)
+        assertFalse(repo.galleryPhotos.value.any { it.id == photo.id })
+
+        // Restore original bio
+        repo.updateParlourAbout(origSettings.aboutBio, origSettings.parlourAddress, "Super Admin")
+    }
+
+    @Test
+    fun testCustomerBottomAppendNotesAndPersistentCloudEmail() = kotlinx.coroutines.test.runTest {
+        val repo = com.example.data.repository.ParlourRepository.getInstance()
+        val memoryStore = com.example.data.persistence.InMemoryParlourStore()
+        val storage = com.example.data.persistence.LocalParlourStorage(memoryStore)
+        repo.attachStorage(storage)
+
+        // 1. Add a brand new customer via Admin -> appended at the bottom in CONNECTED_ORDER
+        val oldCustomer = com.example.domain.model.Customer(
+            id = 501L,
+            fullName = "Bhavana Kumari",
+            phone = "+91 9811111111",
+            email = "bhavana@gmail.com",
+            createdAt = "2025-01-10",
+            accountStatus = "ACTIVE"
+        )
+        val addRes = repo.addCustomerByAdmin(
+            fullName = "Zoya Khan",
+            phone = "9822222222",
+            email = "zoya@gmail.com",
+            address = "Saket Colony, Hathras",
+            notes = "Prefers herbal facial",
+            actorRole = "Admin"
+        )
+        assertTrue(addRes.isSuccess)
+        val added = addRes.getOrThrow()
+        assertEquals("Prefers herbal facial", added.notes)
+
+        val rows = com.example.ui.screens.admin.buildCustomerDirectoryRows(
+            customers = listOf(added, oldCustomer),
+            bookings = emptyList()
+        )
+        val ordered = com.example.ui.screens.admin.filterAndSortCustomerDirectory(
+            rows = rows,
+            searchQuery = "",
+            dateFilter = com.example.ui.screens.admin.CustomerDateFilter.ALL,
+            exactDateFilter = null,
+            locationFilter = "All",
+            sortOption = com.example.ui.screens.admin.CustomerSortOption.CONNECTED_ORDER
+        )
+        assertEquals("Bhavana Kumari", ordered.first().customer.fullName)
+        assertEquals("Zoya Khan", ordered.last().customer.fullName)
+
+        // 2. Updating notes preserves original createdAt join date
+        val originalJoinDate = added.createdAt
+        val updRes = repo.updateCustomerDetailsByAdmin(
+            customerId = added.id,
+            fullName = added.fullName,
+            phone = added.phone,
+            email = added.email,
+            address = added.address,
+            notes = "Booked bridal trial for December",
+            actorRole = "Super Admin"
+        )
+        assertTrue(updRes.isSuccess)
+        val updated = updRes.getOrThrow()
+        assertEquals("Booked bridal trial for December", updated.notes)
+        assertEquals(originalJoinDate, updated.createdAt)
+
+        // 3. Connected cloud email persists across app reload (attachStorage)
+        storage.saveConnectedCloudEmail("kataragarv899@gmail.com")
+        repo.attachStorage(storage)
+        assertEquals("kataragarv899@gmail.com", repo.cloudUserEmail.value)
+    }
+
+    @Test
+    fun testAdminCustomersDeduplicationCrashFixAndMehndiFilters() {
+        // 1. Duplicate customers with identical id/phone collapse cleanly so Admin/Super Admin LazyColumn never crashes
+        val dupA = com.example.domain.model.Customer(
+            id = 1L,
+            customerKey = "",
+            fullName = "Garv Katara",
+            phone = "9410448040",
+            email = "kataragarv899@gmail.com",
+            createdAt = "2026-01-05",
+            accountStatus = "ACTIVE"
+        )
+        val dupB = com.example.domain.model.Customer(
+            id = 1L,
+            customerKey = "CUST_uid123",
+            fullName = "Garv Katara",
+            phone = "+91 9410448040",
+            email = "kataragarv899@gmail.com",
+            address = "Hathras",
+            createdAt = "2026-01-05",
+            accountStatus = "ACTIVE"
+        )
+        val rows = com.example.ui.screens.admin.buildCustomerDirectoryRows(
+            customers = listOf(dupA, dupB),
+            bookings = emptyList()
+        )
+        assertEquals(1, rows.size)
+        assertEquals("Hathras", rows.first().customer.address)
+
+        // 2. Mehndi side filters (Full Hand, Half Hand, Bharma, Arabic + Price range + Sort)
+        val repo = com.example.data.repository.ParlourRepository.getInstance()
+        val mehndiServices = repo.services.value.filter { it.category.equals("Mehndi", ignoreCase = true) }
+        assertTrue(mehndiServices.size >= 5)
+
+        val fullHand = com.example.ui.screens.customer.filterMehndiServices(
+            services = mehndiServices,
+            style = com.example.ui.screens.customer.MehndiStyleFilter.FULL_HAND,
+            price = com.example.ui.screens.customer.MehndiPriceFilter.ALL,
+            sort = com.example.ui.screens.customer.MehndiPriceSort.FEATURED
+        )
+        assertTrue(fullHand.isNotEmpty())
+        assertTrue(fullHand.all { it.name.contains("Full Hand", ignoreCase = true) || it.description.contains("full hand", ignoreCase = true) })
+
+        val halfHand = com.example.ui.screens.customer.filterMehndiServices(
+            services = mehndiServices,
+            style = com.example.ui.screens.customer.MehndiStyleFilter.HALF_HAND,
+            price = com.example.ui.screens.customer.MehndiPriceFilter.ALL,
+            sort = com.example.ui.screens.customer.MehndiPriceSort.FEATURED
+        )
+        assertTrue(halfHand.isNotEmpty())
+
+        val bharma = com.example.ui.screens.customer.filterMehndiServices(
+            services = mehndiServices,
+            style = com.example.ui.screens.customer.MehndiStyleFilter.BHARMA,
+            price = com.example.ui.screens.customer.MehndiPriceFilter.ALL,
+            sort = com.example.ui.screens.customer.MehndiPriceSort.FEATURED
+        )
+        assertTrue(bharma.isNotEmpty())
+
+        val arabicUnder1000 = com.example.ui.screens.customer.filterMehndiServices(
+            services = mehndiServices,
+            style = com.example.ui.screens.customer.MehndiStyleFilter.ARABIC,
+            price = com.example.ui.screens.customer.MehndiPriceFilter.UNDER_1000,
+            sort = com.example.ui.screens.customer.MehndiPriceSort.LOW_TO_HIGH
+        )
+        assertTrue(arabicUnder1000.isNotEmpty())
+        assertTrue(arabicUnder1000.all { it.price <= 1000.0 })
+
+        val sortedHighToLow = com.example.ui.screens.customer.filterMehndiServices(
+            services = mehndiServices,
+            style = com.example.ui.screens.customer.MehndiStyleFilter.ALL,
+            price = com.example.ui.screens.customer.MehndiPriceFilter.ALL,
+            sort = com.example.ui.screens.customer.MehndiPriceSort.HIGH_TO_LOW
+        )
+        assertTrue(sortedHighToLow.first().price >= sortedHighToLow.last().price)
+    }
+
+    @Test
+    fun testCompletedReviewNotificationWithPhotoMapsDirectionsAndGoogleBusinessIntegration() = kotlinx.coroutines.test.runTest {
+        val repo = com.example.data.repository.ParlourRepository.getInstance()
+        val memoryStore = com.example.data.persistence.InMemoryParlourStore()
+        val storage = com.example.data.persistence.LocalParlourStorage(memoryStore)
+        repo.attachStorage(storage)
+
+        // 1. Completing a service sends a REVIEW_REQUEST notification to Customer & allows optional photo in review
+        val service = repo.services.value.first { !repo.isMehndiService(it) }
+        val staffId = repo.staffList.value.first().id
+        val booking = repo.createMultiServiceBooking(
+            customerId = repo.currentCustomer.value?.id ?: 1L,
+            services = listOf(service),
+            staffId = staffId,
+            date = "2026-12-28",
+            timeSlot = "01:00 PM",
+            paymentMethod = com.example.domain.model.PaymentMethod.UPI,
+            notes = ""
+        ).getOrThrow()
+
+        repo.updateBookingStatus(booking.id, com.example.domain.model.BookingStatus.COMPLETED)
+        val customerNotifs = repo.getNotificationsForRole(com.example.domain.model.UserRole.CUSTOMER)
+        assertTrue(customerNotifs.any { it.type == "REVIEW_REQUEST" && it.bookingId == booking.id })
+
+        val revRes = repo.submitBookingReview(
+            bookingId = booking.id,
+            rating = 5,
+            tags = listOf("Great Results"),
+            comment = "Loved the bridal glow!",
+            photoBase64 = "c2FtcGxlX3Jldmlld19waG90bw=="
+        )
+        assertTrue(revRes.isSuccess)
+        val savedReview = revRes.getOrThrow()
+        assertEquals("c2FtcGxlX3Jldmlld19waG90bw==", savedReview.photoBase64)
+        assertEquals("App Review", savedReview.reviewSource)
+
+        // 2. Fixed Parlour Google Maps Directions URL builder
+        val dirUrl = com.example.notifications.ParlourNotificationHelper.buildParlourDirectionsUrl(
+            parlourName = "Khushi Beauty Parlour",
+            parlourAddress = "Main Market, Hathras, UP"
+        )
+        assertTrue(dirUrl.startsWith("https://www.google.com/maps/dir/?api=1&destination="))
+        assertTrue(dirUrl.contains("Hathras"))
+
+        // 3. Google Business Profile settings + synced Google review persistence
+        val origSettings = repo.parlourSettings.value
+        repo.updateGoogleBusinessIntegration(
+            googleBusinessEmail = "kataragarv899@gmail.com",
+            googleBusinessProfileUrl = "https://g.page/r/khushi-beauty-parlour",
+            googleReviewUrl = "https://g.page/r/khushi-beauty-parlour/review",
+            parlourAddress = "Main Market, Near Clock Tower, Hathras",
+            parlourMapsUrl = "",
+            enableGoogleReviewPrompt = true,
+            isGoogleBusinessLinked = true,
+            actorRole = "Admin"
+        )
+        assertEquals("kataragarv899@gmail.com", repo.parlourSettings.value.googleBusinessEmail)
+        assertTrue(repo.parlourSettings.value.isGoogleBusinessLinked)
+        assertEquals("Main Market, Near Clock Tower, Hathras", repo.parlourSettings.value.parlourAddress)
+
+        val gbpRevRes = repo.addGoogleBusinessReview(
+            customerName = "Neha Agrawal",
+            serviceName = "Bridal Makeup",
+            rating = 5,
+            comment = "Best parlour in Hathras!",
+            actorRole = "Admin"
+        )
+        assertTrue(gbpRevRes.isSuccess)
+        val gbpRev = gbpRevRes.getOrThrow()
+        assertEquals("Google Business", gbpRev.reviewSource)
+        assertTrue(repo.reviews.value.any { it.id == gbpRev.id && it.reviewSource == "Google Business" })
+
+        // 4. One-time notification permission popup preference persists cleanly
+        assertFalse(repo.isNotificationPromptCompleted())
+        repo.markNotificationPromptCompleted()
+        assertTrue(repo.isNotificationPromptCompleted())
+        assertTrue(storage.isNotificationPromptCompleted())
+
+        // Restore original settings
+        repo.updateGoogleBusinessIntegration(
+            googleBusinessEmail = origSettings.googleBusinessEmail,
+            googleBusinessProfileUrl = origSettings.googleBusinessProfileUrl,
+            googleReviewUrl = origSettings.googleReviewUrl,
+            parlourAddress = origSettings.parlourAddress,
+            parlourMapsUrl = origSettings.parlourMapsUrl,
+            enableGoogleReviewPrompt = origSettings.enableGoogleReviewPrompt,
+            isGoogleBusinessLinked = origSettings.isGoogleBusinessLinked,
+            actorRole = "Admin"
+        )
+    }
 }
 
 private fun OfferCoupon.discountPercentageOrDefault(): Int = discountPercent

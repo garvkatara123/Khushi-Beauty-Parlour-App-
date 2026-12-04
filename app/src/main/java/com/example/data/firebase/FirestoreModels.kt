@@ -8,6 +8,7 @@ import com.example.domain.model.BookingReview
 import com.example.domain.model.BookingStatus
 import com.example.domain.model.Customer
 import com.example.domain.model.FulfillmentMethod
+import com.example.domain.model.GalleryPhoto
 import com.example.domain.model.OfferCoupon
 import com.example.domain.model.OrderStatus
 import com.example.domain.model.ParlourSettings
@@ -25,6 +26,9 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Keep
 @IgnoreExtraProperties
@@ -46,6 +50,9 @@ data class FirestoreCustomerDoc(
 ) {
     fun toDomain(): Customer {
         val resolvedId = if (numericId > 0L) numericId else (id.hashCode().toLong() and 0x7FFFFFFFL).coerceAtLeast(1L)
+        val joinedDate = createdAt?.toDate()?.let { date ->
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
+        } ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         return Customer(
             id = resolvedId,
             fullName = fullName.ifBlank { "Customer" },
@@ -55,6 +62,7 @@ data class FirestoreCustomerDoc(
             gender = gender.ifBlank { "Female" },
             dateOfBirth = dateOfBirth,
             accountStatus = accountStatus.ifBlank { "ACTIVE" },
+            createdAt = joinedDate,
             customerKey = customerKey.ifBlank { id }
         )
     }
@@ -328,6 +336,8 @@ data class FirestoreParlourSettingsDoc(
     val allowAdminCancelBooking: Boolean = true,
     val allowAdminCollectPayment: Boolean = true,
     val adminEmails: List<String> = listOf(BOOTSTRAPPED_ADMIN_EMAIL),
+    val aboutBio: String = "",
+    val parlourAddress: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun mergeInto(current: ParlourSettings): ParlourSettings {
@@ -349,7 +359,9 @@ data class FirestoreParlourSettingsDoc(
             superAdminPasswordHash = superAdminPasswordHash.ifBlank { current.superAdminPasswordHash },
             allowAdminCancelBooking = allowAdminCancelBooking,
             allowAdminCollectPayment = allowAdminCollectPayment,
-            adminEmails = normalizedEmails
+            adminEmails = normalizedEmails,
+            aboutBio = aboutBio.ifBlank { current.aboutBio },
+            parlourAddress = parlourAddress.ifBlank { current.parlourAddress }
         )
     }
 }
@@ -530,6 +542,44 @@ data class FirestoreStaffUserDoc(
             verified = verified,
             specialization = specialization,
             staffMemberId = resolvedId
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreGalleryPhotoDoc(
+    @DocumentId val id: String = "",
+    val photoKey: String = "",
+    val numericId: Long = 0L,
+    val title: String = "",
+    val category: String = "Bridal",
+    val caption: String = "",
+    val imageBase64: String = "",
+    val imageUrl: String = "",
+    val imageRes: Int = 0,
+    val uploadedBy: String = "Khushi Beauty Parlour",
+    val uploadedAtLabel: String = "",
+    @get:PropertyName("isActive") @set:PropertyName("isActive")
+    var isActive: Boolean = true,
+    val createdByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toDomain(): GalleryPhoto {
+        val resolvedId = if (numericId > 0L) numericId else (id.hashCode().toLong() and 0x7FFFFFFFL).coerceAtLeast(1L)
+        return GalleryPhoto(
+            id = resolvedId,
+            photoKey = photoKey.ifBlank { id },
+            title = title.ifBlank { "Client Makeover" },
+            category = category.ifBlank { "Bridal" },
+            caption = caption,
+            imageBase64 = imageBase64,
+            imageUrl = imageUrl,
+            imageRes = imageRes,
+            uploadedBy = uploadedBy.ifBlank { "Khushi Beauty Parlour" },
+            uploadedAt = uploadedAtLabel,
+            isActive = isActive
         )
     }
 }

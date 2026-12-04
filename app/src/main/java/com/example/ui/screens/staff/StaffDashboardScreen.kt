@@ -4,7 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,8 +33,12 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Spa
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -41,6 +48,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -48,23 +56,41 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.R
 import com.example.domain.model.Booking
 import com.example.domain.model.BookingStatus
+import com.example.domain.model.ServiceItem
+import com.example.domain.model.UserRole
+import com.example.domain.model.parseBookingNotesMetadata
 import com.example.ui.components.CloudSyncBanner
+import com.example.ui.components.resolveServiceImageRes
+import com.example.ui.screens.customer.NotificationBellButton
+import com.example.ui.screens.customer.RoleNotificationsDialog
 import com.example.ui.theme.RoseContainer
 import com.example.ui.theme.RosePrimary
 import com.example.ui.theme.SlotAvailableGreen
@@ -73,7 +99,8 @@ import com.example.ui.viewmodel.ParlourViewModel
 
 /**
  * View 2: Staff Panel
- * Power: Apni Appointments dekhna + Start Service / Mark Completed + Duty Clock In/Out.
+ * Power: Apni Appointments dekhna + Start Service / Mark Completed + Duty Clock In/Out
+ * + Pinch-to-Zoom Mehndi Pattern viewer for Mehndi bookings.
  */
 @Composable
 fun StaffDashboardScreen(
@@ -85,15 +112,26 @@ fun StaffDashboardScreen(
     val currentStaff by viewModel.currentStaff.collectAsState()
     val staffList by viewModel.staffList.collectAsState()
     val bookings by viewModel.bookings.collectAsState()
+    val services by viewModel.services.collectAsState()
     val clockTimestamp by viewModel.staffClockTimestamp.collectAsState()
+    val allNotifications by viewModel.notifications.collectAsState()
 
     val staff = currentStaff ?: staffList.firstOrNull()
     var selectedTab by remember { mutableStateOf("Active") } // Active | Completed
-    var showAllParlourBookings by remember { mutableStateOf(true) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
+    var zoomedMehndiPattern by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
-    val scopedBookings = remember(bookings, staff?.id, showAllParlourBookings) {
-        if (showAllParlourBookings || staff == null) bookings
-        else bookings.filter { it.staffId == staff.id || it.staffId == 0L }
+    val staffUnreadCount = remember(allNotifications) {
+        viewModel.getNotificationsForRole(UserRole.STAFF).count { !it.isRead }
+    }
+
+    // Strictly show ONLY appointments assigned to this logged-in staff member (never total parlour bookings)
+    val scopedBookings = remember(bookings, staff?.id, staff?.fullName) {
+        if (staff == null) emptyList()
+        else bookings.filter { b ->
+            (b.staffId > 0L && b.staffId == staff.id) ||
+                (staff.fullName.isNotBlank() && b.staffName.equals(staff.fullName, ignoreCase = true))
+        }
     }
     val activeBookings = remember(scopedBookings) {
         scopedBookings.filter {
@@ -164,20 +202,29 @@ fun StaffDashboardScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = {
-                            viewModel.logout()
-                            onLogout()
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("staff_logout_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                            contentDescription = "Logout",
-                            tint = Color.White
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        NotificationBellButton(
+                            unreadCount = staffUnreadCount,
+                            onClick = { showNotificationsDialog = true },
+                            isDarkHeader = true,
+                            showLabel = false,
+                            modifier = Modifier.testTag("staff_notifications_button")
                         )
+                        IconButton(
+                            onClick = {
+                                viewModel.logout()
+                                onLogout()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("staff_logout_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                contentDescription = "Logout",
+                                tint = Color.White
+                            )
+                        }
                     }
                 }
 
@@ -228,53 +275,16 @@ fun StaffDashboardScreen(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)
         )
 
-        // Scope Toggle: All Parlour Live Bookings vs My Assigned Bookings
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // Header label clarifying strict personal appointment scope
+        Text(
+            text = "My Assigned Appointments (${scopedBookings.size})",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF3E3438),
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp)
-        ) {
-            FilterChip(
-                selected = showAllParlourBookings,
-                onClick = { showAllParlourBookings = true },
-                label = {
-                    Text(
-                        "All Parlour (${bookings.size})",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.5.sp
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = RoseContainer,
-                    selectedLabelColor = RosePrimary,
-                    containerColor = Color.White
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("staff_scope_all")
-            )
-            FilterChip(
-                selected = !showAllParlourBookings,
-                onClick = { showAllParlourBookings = false },
-                label = {
-                    val assignedCount = if (staff == null) bookings.size else bookings.count { it.staffId == staff.id || it.staffId == 0L }
-                    Text(
-                        "Assigned to Me ($assignedCount)",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.5.sp
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = RoseContainer,
-                    selectedLabelColor = RosePrimary,
-                    containerColor = Color.White
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("staff_scope_mine")
-            )
-        }
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp)
+                .testTag("staff_my_appointments_header")
+        )
 
         // Quick Count Summary + Filter Tabs
         Row(
@@ -369,6 +379,7 @@ fun StaffDashboardScreen(
                 items(displayedList, key = { it.id }) { booking ->
                     StaffAppointmentCard(
                         booking = booking,
+                        services = services,
                         onStartService = {
                             viewModel.updateAppointmentStatus(booking.id, BookingStatus.IN_PROGRESS)
                             Toast.makeText(context, "Started ${booking.serviceName}", Toast.LENGTH_SHORT).show()
@@ -384,6 +395,9 @@ fun StaffDashboardScreen(
                                     context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$dial")))
                                 }
                             }
+                        },
+                        onZoomMehndiPattern = { title, imageRes ->
+                            zoomedMehndiPattern = title to imageRes
                         }
                     )
                 }
@@ -391,14 +405,32 @@ fun StaffDashboardScreen(
             }
         }
     }
+
+    if (showNotificationsDialog) {
+        RoleNotificationsDialog(
+            viewModel = viewModel,
+            role = UserRole.STAFF,
+            onDismiss = { showNotificationsDialog = false }
+        )
+    }
+
+    zoomedMehndiPattern?.let { (patternTitle, imageRes) ->
+        ZoomableMehndiPatternDialog(
+            patternTitle = patternTitle,
+            imageRes = imageRes,
+            onDismiss = { zoomedMehndiPattern = null }
+        )
+    }
 }
 
 @Composable
 private fun StaffAppointmentCard(
     booking: Booking,
+    services: List<ServiceItem>,
     onStartService: () -> Unit,
     onCompleteService: () -> Unit,
-    onCallCustomer: () -> Unit
+    onCallCustomer: () -> Unit,
+    onZoomMehndiPattern: (patternTitle: String, imageRes: Int) -> Unit
 ) {
     val statusColor = when (booking.status) {
         BookingStatus.PENDING -> Color(0xFFEF6C00)
@@ -406,6 +438,26 @@ private fun StaffAppointmentCard(
         BookingStatus.IN_PROGRESS -> Color(0xFF1565C0)
         BookingStatus.COMPLETED -> Color(0xFF6A1B9A)
         BookingStatus.CANCELLED -> Color(0xFFC62828)
+    }
+
+    val staffParsedNotes = remember(booking.notes) { parseBookingNotesMetadata(booking.notes) }
+    val isMehndiBooking = remember(booking.serviceName, staffParsedNotes.mehndiPatternName) {
+        booking.serviceName.contains("mehndi", ignoreCase = true) ||
+            booking.serviceName.contains("mehendi", ignoreCase = true) ||
+            staffParsedNotes.mehndiPatternName.isNotBlank()
+    }
+    val matchedMehndiService = remember(booking.serviceId, booking.serviceName, staffParsedNotes.mehndiPatternName, services) {
+        if (!isMehndiBooking) null
+        else {
+            val patternName = staffParsedNotes.mehndiPatternName
+            services.firstOrNull { patternName.isNotBlank() && it.name.equals(patternName, ignoreCase = true) }
+                ?: services.firstOrNull { it.id == booking.serviceId && it.category.equals("Mehndi", ignoreCase = true) }
+                ?: services.firstOrNull {
+                    it.category.equals("Mehndi", ignoreCase = true) &&
+                        booking.serviceName.contains(it.name, ignoreCase = true)
+                }
+                ?: services.firstOrNull { it.category.equals("Mehndi", ignoreCase = true) }
+        }
     }
 
     Card(
@@ -496,17 +548,133 @@ private fun StaffAppointmentCard(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(text = booking.timeSlot, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1E1A1D))
                 }
-                Text(
-                    text = "₹${booking.amount.toInt()}",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF1E1A1D)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (staffParsedNotes.hasOfferDiscount && staffParsedNotes.originalAmount > booking.amount.toInt()) {
+                        Text(
+                            text = "₹${staffParsedNotes.originalAmount}",
+                            fontSize = 12.sp,
+                            color = Color(0xFF8E8085),
+                            textDecoration = TextDecoration.LineThrough
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                    }
+                    Text(
+                        text = "₹${booking.amount.toInt()}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (staffParsedNotes.hasOfferDiscount) Color(0xFF2E7D32) else Color(0xFF1E1A1D)
+                    )
+                }
             }
 
-            if (booking.notes.isNotBlank()) {
+            // Zoomable Mehndi Pattern Card for Staff
+            if (isMehndiBooking) {
+                val patternRes = matchedMehndiService?.let { resolveServiceImageRes(it) } ?: R.drawable.bridal_look_4
+                val patternTitle = staffParsedNotes.mehndiPatternName
+                    .ifBlank { matchedMehndiService?.name ?: booking.serviceName }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFFFF5F8),
+                    border = BorderStroke(1.dp, RosePrimary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onZoomMehndiPattern(patternTitle, patternRes) }
+                            .padding(10.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = patternRes),
+                            contentDescription = "Mehndi Pattern $patternTitle",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Selected Mehndi Pattern",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = RosePrimary
+                            )
+                            Text(
+                                text = patternTitle,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF1E1A1D),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Pinch & zoom design details",
+                                fontSize = 11.sp,
+                                color = Color(0xFF7A6D72)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Button(
+                            onClick = { onZoomMehndiPattern(patternTitle, patternRes) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = RosePrimary),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("staff_zoom_mehndi_${booking.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ZoomIn,
+                                contentDescription = "Zoom Mehndi Pattern",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Zoom", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            if (staffParsedNotes.hasOfferDiscount) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFE8F5E9),
+                    border = BorderStroke(1.dp, Color(0xFF81C784)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.LocalOffer,
+                            contentDescription = "Offer Applied",
+                            tint = Color(0xFF2E7D32),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Offer: ${staffParsedNotes.offerCodeAndTitle} • Discount ₹${staffParsedNotes.discountAmount}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1B5E20)
+                        )
+                    }
+                }
+            }
+            if (staffParsedNotes.mehndiAddress.isNotBlank()) {
                 Text(
-                    text = "Note: ${booking.notes}",
+                    text = "Mehndi Address: ${staffParsedNotes.mehndiAddress}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RosePrimary
+                )
+            }
+            if (staffParsedNotes.customerNotes.isNotBlank()) {
+                Text(
+                    text = "Note: ${staffParsedNotes.customerNotes}",
                     fontSize = 12.sp,
                     color = Color(0xFF6B6366)
                 )
@@ -545,6 +713,165 @@ private fun StaffAppointmentCard(
                     }
                 }
                 else -> Unit
+            }
+        }
+    }
+}
+
+/**
+ * Interactive fullscreen Pinch-to-Zoom & Pan dialog for Staff to inspect booked Mehndi patterns clearly.
+ */
+@Composable
+fun ZoomableMehndiPatternDialog(
+    patternTitle: String,
+    imageRes: Int,
+    onDismiss: () -> Unit
+) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xF5120D10))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .testTag("zoomable_mehndi_dialog")
+        ) {
+            // Interactive Zoom & Pan Canvas
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(vertical = 72.dp, horizontal = 12.dp)
+                    .onSizeChanged { containerSize = it }
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val newScale = (scale * zoom).coerceIn(1f, 5f)
+                            scale = newScale
+                            if (newScale <= 1f) {
+                                offset = Offset.Zero
+                            } else {
+                                val maxX = (containerSize.width * (newScale - 1f)) / 2f
+                                val maxY = (containerSize.height * (newScale - 1f)) / 2f
+                                offset = Offset(
+                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY)
+                                )
+                            }
+                        }
+                    }
+            ) {
+                Image(
+                    painter = painterResource(id = imageRes),
+                    contentDescription = "Zoomable Mehndi Pattern $patternTitle",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offset.x,
+                            translationY = offset.y
+                        )
+                )
+            }
+
+            // Top Header with Pattern Name & Close Button
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(Color(0xAA000000))
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = patternTitle,
+                        color = Color.White,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Pinch with two fingers or use buttons below • ${(scale * 100).toInt()}%",
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontSize = 11.5.sp
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("zoom_mehndi_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close Zoom View",
+                        tint = Color.White
+                    )
+                }
+            }
+
+            // Bottom Zoom Controls (-, Reset 1x, +)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 18.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val next = (scale - 0.5f).coerceAtLeast(1f)
+                        scale = next
+                        if (next <= 1f) offset = Offset.Zero
+                    },
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.heightIn(min = 44.dp)
+                ) {
+                    Icon(Icons.Default.ZoomOut, contentDescription = "Zoom Out", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+
+                Button(
+                    onClick = {
+                        scale = 1f
+                        offset = Offset.Zero
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.2f)),
+                    modifier = Modifier.heightIn(min = 44.dp)
+                ) {
+                    Text(
+                        "Reset (${String.format(java.util.Locale.US, "%.1fx", scale)})",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        scale = (scale + 0.5f).coerceAtMost(5f)
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = RosePrimary),
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .testTag("zoom_mehndi_in_button")
+                ) {
+                    Icon(Icons.Default.ZoomIn, contentDescription = "Zoom In", tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Zoom In", fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

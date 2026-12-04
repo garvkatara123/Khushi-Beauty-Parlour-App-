@@ -871,3 +871,78 @@ test("Reviews and Offers enforce distinct primary keys, ownership, and RBAC", as
   await assertFails(bobDb.collection("reviews").get());
 });
 
+function validGalleryPhotoPayload(createdByUid = ADMIN_UID, overrides = {}) {
+  const ts = pastTimestamp();
+  return {
+    photoKey: "GAL_1001",
+    numericId: 1001,
+    title: "Royal Bridal Look",
+    category: "Bridal",
+    caption: "HD bridal makeup with traditional jewellery setting",
+    imageBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    imageUrl: "",
+    imageRes: 0,
+    uploadedBy: "Khushi Beauty Parlour",
+    uploadedAtLabel: "30 Nov 2026",
+    isActive: true,
+    createdByUid,
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+test("Gallery photos allow public active reads and Admin/Delegated Admin uploads while blocking customers and oversized images", async () => {
+  const adminDb = adminContext().firestore();
+  const mummyDb = mummyContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Super Admin saves parlourSettings with aboutBio, parlourAddress and Mummy's email
+  await assertSucceeds(
+    adminDb.collection("parlourSettings").doc("parlour_main").set(
+      validParlourSettingsPayload({
+        aboutBio: "Hathras trusted bridal & beauty studio.",
+        parlourAddress: "Main Market, Hathras, UP",
+      })
+    )
+  );
+
+  // Super Admin and Delegated Admin (Mummy) can upload active gallery photos
+  await assertSucceeds(
+    adminDb.collection("galleryPhotos").doc("GAL_1001").set(validGalleryPhotoPayload(ADMIN_UID))
+  );
+  await assertSucceeds(
+    mummyDb.collection("galleryPhotos").doc("GAL_1002").set(
+      validGalleryPhotoPayload(MUMMY_UID, { photoKey: "GAL_1002", numericId: 1002, title: "Arabic Mehndi" })
+    )
+  );
+
+  // Customers & guests can automatically read/list active gallery photos
+  await assertSucceeds(unauthDb.collection("galleryPhotos").where("isActive", "==", true).get());
+  await assertSucceeds(aliceDb.collection("galleryPhotos").where("isActive", "==", true).get());
+
+  // Customer cannot upload, edit, or delete gallery photos
+  await assertFails(
+    aliceDb.collection("galleryPhotos").doc("GAL_1003").set(
+      validGalleryPhotoPayload(ALICE_UID, { photoKey: "GAL_1003", numericId: 1003 })
+    )
+  );
+  await assertFails(aliceDb.collection("galleryPhotos").doc("GAL_1001").delete());
+
+  // Oversized base64 payload (> 350,000 chars) is rejected
+  await assertFails(
+    adminDb.collection("galleryPhotos").doc("GAL_HUGE").set(
+      validGalleryPhotoPayload(ADMIN_UID, {
+        photoKey: "GAL_HUGE",
+        numericId: 1009,
+        imageBase64: "A".repeat(360000),
+      })
+    )
+  );
+
+  // Delegated Admin can delete photo
+  await assertSucceeds(mummyDb.collection("galleryPhotos").doc("GAL_1002").delete());
+});
+
+

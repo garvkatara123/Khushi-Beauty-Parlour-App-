@@ -17,10 +17,12 @@ import com.example.domain.model.BookingStatus
 import com.example.domain.model.CommissionRecord
 import com.example.domain.model.Customer
 import com.example.domain.model.FulfillmentMethod
+import com.example.domain.model.GalleryPhoto
 import com.example.domain.model.InventoryItem
 import com.example.domain.model.MehndiDesign
 import com.example.domain.model.NotificationItem
 import com.example.domain.model.OfferCoupon
+import com.example.notifications.ParlourNotificationHelper
 import com.example.domain.model.OrderStatus
 import com.example.domain.model.ParlourSettings
 import com.example.domain.model.PaymentMethod
@@ -174,6 +176,10 @@ class ParlourRepository private constructor() {
     private val _reviews = MutableStateFlow<List<com.example.domain.model.BookingReview>>(emptyList())
     val reviews: StateFlow<List<com.example.domain.model.BookingReview>> = _reviews.asStateFlow()
 
+    private val _galleryPhotos = MutableStateFlow<List<GalleryPhoto>>(emptyList())
+    val galleryPhotos: StateFlow<List<GalleryPhoto>> = _galleryPhotos.asStateFlow()
+
+    private var appContext: Context? = null
     private var localStorage: LocalParlourStorage? = null
     private var firestoreDataSource: FirestoreParlourDataSource? = null
     private var firestoreScope: CoroutineScope? = null
@@ -194,6 +200,8 @@ class ParlourRepository private constructor() {
     }
 
     fun initPersistence(context: Context) {
+        appContext = context.applicationContext
+        ParlourNotificationHelper.ensureChannel(context.applicationContext)
         if (localStorage == null) {
             attachStorage(LocalParlourStorage(SharedPreferencesParlourStore(context)))
         }
@@ -202,7 +210,13 @@ class ParlourRepository private constructor() {
     fun attachStorage(storage: LocalParlourStorage) {
         localStorage = storage
         storage.loadBookings()?.let { _bookings.value = it } ?: storage.saveBookings(_bookings.value)
-        storage.loadServices()?.let { _services.value = it } ?: storage.saveServices(_services.value)
+        storage.loadServices()?.let { loadedServices ->
+            val upgraded = ensureMehndiCatalogueSeeded(loadedServices)
+            _services.value = upgraded
+            if (upgraded.size != loadedServices.size) {
+                storage.saveServices(upgraded)
+            }
+        } ?: storage.saveServices(_services.value)
         storage.loadOffers()?.let { _offerCoupons.value = it } ?: storage.saveOffers(_offerCoupons.value)
         storage.loadAuditLogs()?.let { _auditLogs.value = it } ?: storage.saveAuditLogs(_auditLogs.value)
         storage.loadProducts()?.let { _products.value = it } ?: storage.saveProducts(_products.value)
@@ -213,23 +227,295 @@ class ParlourRepository private constructor() {
             syncStaffMembersFromAccounts(users)
         } ?: storage.saveStaffUsers(_staffUsers.value)
         storage.loadReviews()?.let { _reviews.value = it } ?: storage.saveReviews(_reviews.value)
+        storage.loadNotifications()?.let { savedNotifs ->
+            if (savedNotifs.isNotEmpty()) _notifications.value = savedNotifs
+        } ?: storage.saveNotifications(_notifications.value)
+        storage.loadGalleryPhotos()?.let { savedPhotos ->
+            if (savedPhotos.isNotEmpty()) _galleryPhotos.value = savedPhotos
+        } ?: storage.saveGalleryPhotos(_galleryPhotos.value)
         storage.loadCustomers()?.let { savedCustomers ->
-            if (savedCustomers.isNotEmpty()) _customers.value = savedCustomers
-        } ?: storage.saveCustomers(_customers.value)
-        storage.loadActiveCustomerPhone()?.let { savedPhone ->
-            val digits10 = savedPhone.filter { it.isDigit() }.takeLast(10)
-            val matched = _customers.value.firstOrNull {
-                it.phone.filter { ch -> ch.isDigit() }.takeLast(10) == digits10
+            if (savedCustomers.isNotEmpty()) {
+                val sanitized = deduplicateCustomers(
+                    savedCustomers.map { it.copy(address = sanitizeCustomerAddress(it.address)) }
+                )
+                _customers.value = sanitized
+                if (sanitized != savedCustomers) {
+                    storage.saveCustomers(sanitized)
+                }
             }
-            if (matched != null) {
-                _currentCustomer.value = matched.copy(accountStatus = "ACTIVE")
-                _currentRole.value = UserRole.CUSTOMER
+        } ?: storage.saveCustomers(_customers.value)
+
+        val savedActiveProfile = storage.loadActiveCustomerProfile()?.let {
+            it.copy(address = sanitizeCustomerAddress(it.address))
+        }
+        if (savedActiveProfile != null && savedActiveProfile.accountStatus != "GUEST") {
+            val digits10 = savedActiveProfile.phone.filter { it.isDigit() }.takeLast(10)
+            val matched = _customers.value.firstOrNull { cust ->
+                (digits10.length == 10 && cust.phone.filter { ch -> ch.isDigit() }.takeLast(10) == digits10) ||
+                    (isValidCustomerEmail(savedActiveProfile.email) && cust.email.equals(savedActiveProfile.email, ignoreCase = true))
+            }
+            val restored = if (matched != null) {
+                mergeCustomers(preferred = savedActiveProfile, fallback = matched).copy(accountStatus = "ACTIVE")
+            } else {
+                savedActiveProfile.copy(accountStatus = "ACTIVE")
+            }
+            upsertCustomerLocally(restored, setAsActive = true)
+            _currentRole.value = UserRole.CUSTOMER
+        } else {
+            storage.loadActiveCustomerPhone()?.let { savedPhone ->
+                val digits10 = savedPhone.filter { it.isDigit() }.takeLast(10)
+                val matched = _customers.value.firstOrNull {
+                    digits10.length == 10 && it.phone.filter { ch -> ch.isDigit() }.takeLast(10) == digits10
+                }
+                if (matched != null) {
+                    val active = matched.copy(
+                        address = sanitizeCustomerAddress(matched.address),
+                        accountStatus = "ACTIVE"
+                    )
+                    upsertCustomerLocally(active, setAsActive = true)
+                    _currentRole.value = UserRole.CUSTOMER
+                }
             }
         }
         storage.loadSettings()?.let { savedSettings ->
             _parlourSettings.value = savedSettings
             syncSalonFromSettings(savedSettings)
         } ?: storage.saveSettings(_parlourSettings.value)
+        storage.loadConnectedCloudEmail()?.takeIf { it.isNotBlank() }?.let { savedCloudEmail ->
+            if (_cloudUserEmail.value.isNullOrBlank()) {
+                _cloudUserEmail.value = savedCloudEmail
+            }
+        }
+    }
+
+    fun sanitizeCustomerAddress(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        val lower = trimmed.lowercase(Locale.US)
+        return if (
+            lower == "khushi beauty parlour" ||
+            lower == "khushi beauty parlour, hathras" ||
+            lower == "khushi beauty parlour hathras"
+        ) {
+            ""
+        } else {
+            trimmed
+        }
+    }
+
+    fun isValidCustomerEmail(email: String): Boolean {
+        val trimmed = email.trim().lowercase(Locale.US)
+        if (trimmed.length < 5 || trimmed.contains(" ")) return false
+        if (trimmed == "guest@khushibeauty.com" || trimmed == "customer@khushibeauty.com") return false
+        val atIdx = trimmed.indexOf('@')
+        if (atIdx <= 0) return false
+        val domain = trimmed.substring(atIdx + 1)
+        val dotIdx = domain.lastIndexOf('.')
+        return dotIdx > 0 && dotIdx < domain.length - 1
+    }
+
+    fun isCustomerProfileComplete(customer: Customer? = _currentCustomer.value): Boolean {
+        if (customer == null || customer.accountStatus == "GUEST") return false
+        val nameOk = customer.fullName.trim().length >= 2 &&
+            !customer.fullName.trim().equals("Guest", ignoreCase = true) &&
+            !customer.fullName.trim().equals("Customer", ignoreCase = true)
+        val phone10 = customer.phone.filter { it.isDigit() }.takeLast(10)
+        val phoneOk = phone10.length == 10
+        val emailOk = isValidCustomerEmail(customer.email)
+        return nameOk && phoneOk && emailOk
+    }
+
+    fun hasCompleteCustomerProfileForPhone(phone: String): Boolean {
+        val digits10 = phone.filter { it.isDigit() }.takeLast(10)
+        if (digits10.length != 10) return false
+        val matched = _customers.value.firstOrNull { cust ->
+            cust.phone.filter { it.isDigit() }.takeLast(10) == digits10 &&
+                cust.accountStatus != "GUEST"
+        } ?: return false
+        return isCustomerProfileComplete(matched)
+    }
+
+    fun isMehndiService(service: ServiceItem): Boolean {
+        return service.category.contains("mehndi", ignoreCase = true) ||
+            service.category.contains("mehandi", ignoreCase = true) ||
+            service.name.contains("mehndi", ignoreCase = true) ||
+            service.name.contains("mehandi", ignoreCase = true)
+    }
+
+    fun containsMehndiService(services: List<ServiceItem>): Boolean =
+        services.any { isMehndiService(it) }
+
+    private fun mergeCustomers(preferred: Customer, fallback: Customer): Customer {
+        val resolvedName = preferred.fullName.trim()
+            .takeIf { it.length >= 2 && !it.equals("Guest", true) && !it.equals("Customer", true) }
+            ?: fallback.fullName.trim()
+                .takeIf { it.length >= 2 && !it.equals("Guest", true) }
+            ?: preferred.fullName.ifBlank { fallback.fullName }
+
+        val resolvedEmail = preferred.email.trim().takeIf { isValidCustomerEmail(it) }
+            ?: fallback.email.trim().takeIf { isValidCustomerEmail(it) }
+            ?: preferred.email.trim().ifBlank { fallback.email.trim() }
+
+        val prefDigits = preferred.phone.filter { it.isDigit() }.takeLast(10)
+        val fbDigits = fallback.phone.filter { it.isDigit() }.takeLast(10)
+        val resolvedPhone = when {
+            prefDigits.length == 10 -> preferred.phone.trim()
+            fbDigits.length == 10 -> fallback.phone.trim()
+            else -> preferred.phone.trim().ifBlank { fallback.phone.trim() }
+        }
+
+        val resolvedAddress = sanitizeCustomerAddress(preferred.address).ifBlank {
+            sanitizeCustomerAddress(fallback.address)
+        }
+
+        val earliestCreatedAt = listOf(preferred.createdAt.trim(), fallback.createdAt.trim())
+            .filter { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+            .minOrNull()
+            ?: preferred.createdAt.ifBlank { fallback.createdAt }
+
+        return preferred.copy(
+            id = if (preferred.id > 0L) preferred.id else fallback.id.coerceAtLeast(1L),
+            fullName = resolvedName,
+            email = resolvedEmail,
+            phone = resolvedPhone,
+            address = resolvedAddress,
+            gender = preferred.gender.ifBlank { fallback.gender.ifBlank { "Female" } },
+            dateOfBirth = preferred.dateOfBirth.ifBlank { fallback.dateOfBirth },
+            createdAt = earliestCreatedAt,
+            customerKey = preferred.customerKey.ifBlank { fallback.customerKey },
+            notes = preferred.notes.trim().ifBlank { fallback.notes.trim() }
+        )
+    }
+
+    fun deduplicateCustomers(list: List<Customer>): List<Customer> {
+        val result = mutableListOf<Customer>()
+        for (raw in list) {
+            val sanitized = raw.copy(
+                email = raw.email.trim(),
+                address = sanitizeCustomerAddress(raw.address)
+            )
+            val digits10 = sanitized.phone.filter { it.isDigit() }.takeLast(10)
+            val emailLower = sanitized.email.lowercase(Locale.US)
+            val existingIdx = result.indexOfFirst { existing ->
+                val exDigits10 = existing.phone.filter { it.isDigit() }.takeLast(10)
+                val exEmail = existing.email.trim().lowercase(Locale.US)
+                (sanitized.customerKey.isNotBlank() && existing.customerKey == sanitized.customerKey) ||
+                    (digits10.length == 10 && exDigits10 == digits10) ||
+                    (emailLower.isNotBlank() && exEmail == emailLower) ||
+                    (sanitized.id > 0L && existing.id == sanitized.id && digits10.isEmpty() && emailLower.isEmpty())
+            }
+            if (existingIdx >= 0) {
+                result[existingIdx] = mergeCustomers(preferred = result[existingIdx], fallback = sanitized)
+            } else {
+                result.add(sanitized)
+            }
+        }
+        return result
+    }
+
+    private var notificationPromptCompletedMemory: Boolean = false
+
+    fun isNotificationPromptCompleted(): Boolean {
+        return localStorage?.isNotificationPromptCompleted() ?: notificationPromptCompletedMemory
+    }
+
+    fun markNotificationPromptCompleted() {
+        notificationPromptCompletedMemory = true
+        localStorage?.saveNotificationPromptCompleted(true)
+    }
+
+    private fun ensureMehndiCatalogueSeeded(existing: List<ServiceItem>): List<ServiceItem> {
+        val extraMehndi = defaultExtraMehndiServices()
+        val existingIds = existing.map { it.id }.toSet()
+        val missing = extraMehndi.filter { it.id !in existingIds }
+        return if (missing.isEmpty()) existing else existing + missing
+    }
+
+    private fun defaultExtraMehndiServices(): List<ServiceItem> = listOf(
+        ServiceItem(
+            id = 111L,
+            name = "Half Hand Festive Mehndi",
+            category = "Mehndi",
+            description = "Elegant half hand mehndi design with lotus motifs, delicate jaali & finger tips — ideal for Teej, Karwa Chauth & family functions.",
+            durationMinutes = 60,
+            price = 1199.0,
+            originalPrice = 1599.0,
+            rating = 4.8f,
+            reviewsCount = 54,
+            eligibleStaffIds = listOf(2L, 3L),
+            isPopular = true,
+            isTrending = false,
+            inclusions = listOf("Both hands up to wrist", "Organic dark-stain henna", "Lotus & floral cuffs"),
+            imageRes = R.drawable.bridal_look_1
+        ),
+        ServiceItem(
+            id = 112L,
+            name = "Bharma Traditional Mehndi",
+            category = "Mehndi",
+            description = "Dense traditional Bharma (Bhrema) full coverage mehndi with paisley, jharokha & fine bridal fillings for deep rich maroon colour.",
+            durationMinutes = 120,
+            price = 1999.0,
+            originalPrice = 2599.0,
+            rating = 4.9f,
+            reviewsCount = 78,
+            eligibleStaffIds = listOf(2L, 3L),
+            isPopular = true,
+            isTrending = true,
+            inclusions = listOf("Dense Bharma pattern", "Both front & back hands", "Clove-eucalyptus aftercare"),
+            imageRes = R.drawable.bridal_look_2
+        ),
+        ServiceItem(
+            id = 113L,
+            name = "Royal Bharma Full Hand Bridal Mehndi",
+            category = "Mehndi",
+            description = "Signature luxury Full Hand Bharma Bridal Mehndi up to elbows featuring Dulha-Dulhan portrait, Baraat & custom couple names.",
+            durationMinutes = 180,
+            price = 3999.0,
+            originalPrice = 4999.0,
+            rating = 5.0f,
+            reviewsCount = 96,
+            eligibleStaffIds = listOf(2L, 3L),
+            isPopular = true,
+            isTrending = true,
+            inclusions = listOf("Full hand elbow-length Bharma", "Custom couple portrait & initials", "100% pure Sojat bridal henna", "Free touch-up cone"),
+            imageRes = R.drawable.bridal_look_5
+        )
+    )
+
+    private fun upsertCustomerLocally(customer: Customer, setAsActive: Boolean = false): Customer {
+        val sanitized = customer.copy(
+            email = customer.email.trim(),
+            address = sanitizeCustomerAddress(customer.address)
+        )
+        val digits10 = sanitized.phone.filter { it.isDigit() }.takeLast(10)
+        val emailLower = sanitized.email.lowercase(Locale.US)
+        val currentList = _customers.value.toMutableList()
+        val existingIdx = currentList.indexOfFirst { existing ->
+            (sanitized.id > 0L && existing.id == sanitized.id) ||
+                (digits10.length == 10 && existing.phone.filter { it.isDigit() }.takeLast(10) == digits10) ||
+                (isValidCustomerEmail(emailLower) && existing.email.equals(emailLower, ignoreCase = true))
+        }
+        val finalCustomer = if (existingIdx >= 0) {
+            val merged = mergeCustomers(preferred = sanitized, fallback = currentList[existingIdx])
+            currentList[existingIdx] = merged
+            merged
+        } else {
+            val assignedId = if (sanitized.id > 0L) sanitized.id else ((currentList.maxOfOrNull { it.id } ?: 100L) + 1L)
+            val created = sanitized.copy(id = assignedId)
+            currentList.add(created)
+            created
+        }
+        _customers.value = currentList
+        localStorage?.saveCustomers(currentList)
+        if (setAsActive && finalCustomer.accountStatus != "GUEST") {
+            _currentCustomer.value = finalCustomer
+            localStorage?.saveActiveCustomerProfile(finalCustomer)
+            val activeDigits = finalCustomer.phone.filter { it.isDigit() }.takeLast(10)
+            if (activeDigits.length == 10) {
+                localStorage?.saveActiveCustomerPhone(activeDigits)
+            }
+        }
+        return finalCustomer
     }
 
     fun attachPublicServicesSync(dataSource: FirestoreParlourDataSource) {
@@ -281,6 +567,18 @@ class ParlourRepository private constructor() {
                     if (liveProducts.isNotEmpty()) {
                         _products.value = liveProducts
                         persistProducts()
+                    }
+                }
+        }
+        scope.launch {
+            dataSource.observeGalleryPhotos()
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                }
+                .collect { livePhotos ->
+                    if (livePhotos.isNotEmpty()) {
+                        _galleryPhotos.value = livePhotos
+                        persistGalleryPhotos()
                     }
                 }
         }
@@ -337,11 +635,23 @@ class ParlourRepository private constructor() {
                 }
                 .collect { liveCustomers ->
                     if (liveCustomers.isNotEmpty()) {
-                        val merged = (liveCustomers + _customers.value).distinctBy {
-                            it.customerKey.ifBlank { it.email.ifBlank { it.phone.ifBlank { it.id.toString() } } }
+                        val sanitizedCloud = liveCustomers.map {
+                            it.copy(address = sanitizeCustomerAddress(it.address))
                         }
+                        val merged = deduplicateCustomers(sanitizedCloud + _customers.value)
                         _customers.value = merged
                         localStorage?.saveCustomers(merged)
+
+                        if (!forOperatorPortal) {
+                            val ownCloud = sanitizedCloud.firstOrNull()
+                            val currentLocal = _currentCustomer.value
+                            if (ownCloud != null && currentLocal != null && currentLocal.accountStatus != "GUEST") {
+                                val combined = mergeCustomers(preferred = currentLocal, fallback = ownCloud)
+                                if (combined != currentLocal) {
+                                    upsertCustomerLocally(combined, setAsActive = true)
+                                }
+                            }
+                        }
                     }
                 }
         }
@@ -359,46 +669,60 @@ class ParlourRepository private constructor() {
         roleScopedSyncScope?.cancel()
         firestoreDataSource = dataSource
         _firestoreSyncError.value = null
-        _cloudUserEmail.value = userEmail?.trim()?.lowercase(Locale.US)
+        val normalizedCloudEmail = userEmail?.trim()?.lowercase(Locale.US)
+        if (!normalizedCloudEmail.isNullOrBlank()) {
+            _cloudUserEmail.value = normalizedCloudEmail
+            localStorage?.saveConnectedCloudEmail(normalizedCloudEmail)
+        }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         firestoreScope = scope
 
-        // Sync signed-in Google account identity with active customer session
+        // Sync signed-in Google account identity with active customer session without wiping saved fields
         val cleanPhone = userPhoneNumber?.takeIf { it.isNotBlank() }
-        val resolvedName = userDisplayName?.takeIf { it.isNotBlank() }
-            ?: userEmail?.substringBefore('@')?.replaceFirstChar { it.uppercase() }
-            ?: cleanPhone?.let { "Khushi Guest (${it.takeLast(4)})" }
-            ?: "Priya Sharma"
-        val resolvedEmail = userEmail?.takeIf { it.isNotBlank() } ?: ""
+        val resolvedEmail = userEmail?.trim()?.takeIf { isValidCustomerEmail(it) } ?: ""
+        val resolvedName = userDisplayName?.trim()?.takeIf { it.length >= 2 }
+            ?: resolvedEmail.substringBefore('@').replaceFirstChar { it.uppercase() }.takeIf { it.isNotBlank() }
+            ?: ""
         val currentCust = _currentCustomer.value
         val activeCustomer = if (currentCust == null || currentCust.accountStatus == "GUEST") {
             val digits10 = cleanPhone?.filter { it.isDigit() }?.takeLast(10).orEmpty()
-            val matchedCustomer = if (digits10.length == 10) {
-                _customers.value.firstOrNull {
-                    it.phone.filter { ch -> ch.isDigit() }.takeLast(10) == digits10
-                }
-            } else null
-
-            matchedCustomer?.copy(
-                accountStatus = "ACTIVE",
-                email = resolvedEmail.ifBlank { matchedCustomer.email }
-            ) ?: Customer(
-                id = 1L,
-                fullName = resolvedName,
-                email = resolvedEmail.ifBlank { "customer@khushibeauty.com" },
-                phone = cleanPhone ?: (currentCust?.phone?.ifBlank { "+91 94104 48040" } ?: "+91 94104 48040"),
-                address = "Khushi Beauty Parlour, Hathras",
-                gender = "Female",
-                dateOfBirth = "",
-                accountStatus = "ACTIVE"
-            )
+            val matchedCustomer = _customers.value.firstOrNull { cust ->
+                (digits10.length == 10 && cust.phone.filter { ch -> ch.isDigit() }.takeLast(10) == digits10) ||
+                    (resolvedEmail.isNotBlank() && cust.email.equals(resolvedEmail, ignoreCase = true))
+            }
+            if (matchedCustomer != null) {
+                matchedCustomer.copy(
+                    fullName = matchedCustomer.fullName.ifBlank { resolvedName.ifBlank { "Customer" } },
+                    email = matchedCustomer.email.takeIf { isValidCustomerEmail(it) } ?: resolvedEmail,
+                    phone = matchedCustomer.phone.ifBlank { cleanPhone.orEmpty() },
+                    address = sanitizeCustomerAddress(matchedCustomer.address),
+                    accountStatus = "ACTIVE"
+                )
+            } else {
+                val nextId = (_customers.value.maxOfOrNull { it.id } ?: 100L) + 1L
+                Customer(
+                    id = nextId,
+                    fullName = resolvedName.ifBlank { "Customer" },
+                    email = resolvedEmail,
+                    phone = cleanPhone.orEmpty(),
+                    address = "",
+                    gender = "Female",
+                    dateOfBirth = "",
+                    accountStatus = "ACTIVE",
+                    createdAt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                )
+            }
         } else {
             currentCust.copy(
-                email = resolvedEmail.ifBlank { currentCust.email },
-                phone = if (!cleanPhone.isNullOrBlank() && currentCust.phone.isBlank()) cleanPhone else currentCust.phone
+                fullName = currentCust.fullName.takeIf { it.isNotBlank() && !it.equals("Guest", true) }
+                    ?: resolvedName.ifBlank { "Customer" },
+                email = currentCust.email.takeIf { isValidCustomerEmail(it) } ?: resolvedEmail,
+                phone = currentCust.phone.ifBlank { cleanPhone.orEmpty() },
+                address = sanitizeCustomerAddress(currentCust.address),
+                accountStatus = "ACTIVE"
             )
         }
-        _currentCustomer.value = activeCustomer
+        val persistedLocal = upsertCustomerLocally(activeCustomer, setAsActive = true)
 
         // Seed initial salon catalogue, staff, offers, settings & products if admin signs into an empty database
         val defaultServicesSnapshot = _services.value
@@ -412,7 +736,19 @@ class ParlourRepository private constructor() {
             dataSource.seedOffersIfEmpty(defaultOffersSnapshot)
             dataSource.seedParlourSettingsIfEmpty(defaultSettingsSnapshot)
             dataSource.seedProductsIfEmpty(defaultProductsSnapshot)
-            dataSource.upsertCustomerProfile(activeCustomer, _parlourSettings.value.adminEmails)
+
+            // Fetch existing cloud customer profile FIRST so we merge instead of overwriting saved email/phone/name
+            val cloudProfile = dataSource.getCustomerProfile()?.let {
+                it.copy(address = sanitizeCustomerAddress(it.address))
+            }
+            val mergedForCloud = if (cloudProfile != null) {
+                val latestLocal = _currentCustomer.value?.takeIf { it.accountStatus != "GUEST" } ?: persistedLocal
+                val merged = mergeCustomers(preferred = latestLocal, fallback = cloudProfile)
+                upsertCustomerLocally(merged, setAsActive = true)
+            } else {
+                _currentCustomer.value?.takeIf { it.accountStatus != "GUEST" } ?: persistedLocal
+            }
+            dataSource.upsertCustomerProfile(mergedForCloud, _parlourSettings.value.adminEmails)
         }
 
         // Real-time listener 1: services collection (Primary Key: SRV_<id>)
@@ -458,14 +794,41 @@ class ParlourRepository private constructor() {
 
         // Real-time listener 3: offers collection (Primary Key: OFFER_<id>)
         scope.launch {
+            var knownOfferCodes = _offerCoupons.value.map { it.code.uppercase(Locale.US) }.toSet()
             dataSource.observeOffers(includePaused = dataSource.isAdminTokenCaller())
                 .catch { error ->
                     if (error is CancellationException) throw error
                 }
                 .collect { liveOffers ->
                     if (liveOffers.isNotEmpty()) {
+                        val newlyAdded = liveOffers.filter {
+                            it.isActive && it.code.uppercase(Locale.US) !in knownOfferCodes
+                        }
                         _offerCoupons.value = liveOffers
                         persistOffers()
+                        knownOfferCodes = liveOffers.map { it.code.uppercase(Locale.US) }.toSet()
+                        newlyAdded.forEach { offer ->
+                            addNotification(
+                                title = "New Offer: ${offer.title} (${offer.discountPercent}% OFF)",
+                                message = "Use code ${offer.code} on ${offer.category} services. ${offer.description}",
+                                type = "OFFER",
+                                audience = "ALL"
+                            )
+                        }
+                    }
+                }
+        }
+
+        // Real-time listener 3b: parlour work gallery photos synced live to all customers
+        scope.launch {
+            dataSource.observeGalleryPhotos()
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                }
+                .collect { livePhotos ->
+                    if (livePhotos.isNotEmpty()) {
+                        _galleryPhotos.value = livePhotos
+                        persistGalleryPhotos()
                     }
                 }
         }
@@ -628,6 +991,14 @@ class ParlourRepository private constructor() {
 
     private fun persistStaffUsers() {
         localStorage?.saveStaffUsers(_staffUsers.value)
+    }
+
+    private fun persistNotifications() {
+        localStorage?.saveNotifications(_notifications.value)
+    }
+
+    private fun persistGalleryPhotos() {
+        localStorage?.saveGalleryPhotos(_galleryPhotos.value)
     }
 
     private fun syncStaffMembersFromAccounts(accounts: List<StaffUserAccount>) {
@@ -828,9 +1199,9 @@ class ParlourRepository private constructor() {
         _currentCustomer.value = Customer(
             id = -1L,
             fullName = "Guest",
-            email = "guest@khushibeauty.com",
+            email = "",
             phone = "",
-            address = "Khushi Beauty Parlour",
+            address = "",
             gender = "Female",
             dateOfBirth = "",
             accountStatus = "GUEST"
@@ -849,28 +1220,28 @@ class ParlourRepository private constructor() {
             val custDigits = cust.phone.filter { it.isDigit() }.takeLast(10)
             custDigits.isNotEmpty() && custDigits == normalizedInput
         }
-        val activeCustomer = if (existingMatch != null) {
+        val candidate = if (existingMatch != null) {
             val resolvedName = name.trim().takeIf { it.isNotBlank() } ?: existingMatch.fullName
-            val updated = existingMatch.copy(fullName = resolvedName, accountStatus = "ACTIVE")
-            _customers.value = _customers.value.map { if (it.id == existingMatch.id) updated else it }
-            updated
+            existingMatch.copy(
+                fullName = resolvedName,
+                address = sanitizeCustomerAddress(existingMatch.address),
+                accountStatus = "ACTIVE"
+            )
         } else {
             val newId = (_customers.value.maxOfOrNull { it.id } ?: 100L) + 1L
-            val created = Customer(
+            Customer(
                 id = newId,
                 fullName = name.trim().ifBlank { "Priya Guest" },
-                email = "",
+                email = _cloudUserEmail.value.orEmpty(),
                 phone = if (trimmedInput.startsWith("+")) trimmedInput else "+91 $normalizedInput",
-                address = "Khushi Beauty Parlour",
+                address = "",
                 gender = "Female",
                 dateOfBirth = "",
                 accountStatus = "ACTIVE",
                 createdAt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
             )
-            _customers.value = _customers.value + created
-            created
         }
-        _currentCustomer.value = activeCustomer
+        val activeCustomer = upsertCustomerLocally(candidate, setAsActive = true)
         _currentRole.value = UserRole.CUSTOMER
         restartRoleScopedFirestoreListeners()
         val ds = firestoreDataSource
@@ -1250,6 +1621,7 @@ class ParlourRepository private constructor() {
     fun logout() {
         stopFirestoreSync()
         localStorage?.saveActiveCustomerPhone(null)
+        localStorage?.saveActiveCustomerProfile(null)
         loginAsGuest()
         _currentStaff.value = null
     }
@@ -1324,10 +1696,16 @@ class ParlourRepository private constructor() {
         paymentMethod: PaymentMethod,
         notes: String,
         promoCode: String? = null,
-        discountAmount: Double = 0.0
+        discountAmount: Double = 0.0,
+        serviceAddress: String = ""
     ): Result<Booking> {
         if (services.isEmpty()) {
             return Result.failure(Exception("Please select at least one service"))
+        }
+        val cleanMehndiAddress = sanitizeCustomerAddress(serviceAddress)
+        val requiresMehndiAddress = containsMehndiService(services)
+        if (requiresMehndiAddress && cleanMehndiAddress.length < 8) {
+            return Result.failure(Exception("Mehndi booking ke liye apna complete address daalna compulsory hai."))
         }
         val primaryService = services.first()
         val combinedName = services.joinToString(", ") { it.name }
@@ -1337,9 +1715,20 @@ class ParlourRepository private constructor() {
 
         val customer = _customers.value.firstOrNull { it.id == customerId }
             ?: _currentCustomer.value
-            ?: Customer(1L, "Guest", "guest@khushibeauty.com", "9410448040", "Hathras, UP")
+            ?: Customer(1L, "Guest", "", "", "")
         val staff = _staffList.value.firstOrNull { it.id == staffId }
             ?: _staffList.value.first()
+
+        // If customer entered a real address for Mehndi and their profile address was empty, remember it for future Mehndi bookings
+        if (requiresMehndiAddress && cleanMehndiAddress.isNotBlank() && customer.accountStatus != "GUEST" && sanitizeCustomerAddress(customer.address).isBlank()) {
+            val updatedCust = upsertCustomerLocally(customer.copy(address = cleanMehndiAddress), setAsActive = _currentCustomer.value?.id == customer.id)
+            val ds = firestoreDataSource
+            if (ds != null) {
+                firestoreScope?.launch {
+                    ds.upsertCustomerProfile(updatedCust, _parlourSettings.value.adminEmails)
+                }
+            }
+        }
 
         val baseBookingId = (_bookings.value.maxOfOrNull { it.id } ?: 500L) + 1L
         val newBookingId = if (firestoreDataSource != null) {
@@ -1349,15 +1738,41 @@ class ParlourRepository private constructor() {
         }
         val bookingRef = "KB-" + (1000 + (newBookingId % 9000))
         val currentSalon = _activeSalon.value ?: _salons.value.firstOrNull()
+        val appliedOfferObj = if (!promoCode.isNullOrBlank()) {
+            _offerCoupons.value.firstOrNull { it.code.equals(promoCode.trim(), ignoreCase = true) }
+        } else null
+        val offerTitlePart = appliedOfferObj?.title?.takeIf { it.isNotBlank() }
+            ?: if (promoCode.equals("REWARD20", ignoreCase = true)) "Flat 20% OFF Reward" else null
+        val offerPercentPart = appliedOfferObj?.discountPercent
+            ?: if (promoCode.equals("REWARD20", ignoreCase = true)) 20 else null
+
+        val mehndiServices = services.filter { isMehndiService(it) }
         val formattedNotes = buildString {
+            if (mehndiServices.isNotEmpty()) {
+                append("Mehndi Pattern: ${mehndiServices.joinToString(", ") { it.name }}")
+            }
+            if (requiresMehndiAddress && cleanMehndiAddress.isNotBlank()) {
+                if (isNotEmpty()) append(" | ")
+                append("Mehndi Address: $cleanMehndiAddress")
+            }
             if (!promoCode.isNullOrBlank() && discountAmount > 0) {
-                append("Promo $promoCode applied (-₹${discountAmount.toInt()})")
+                if (isNotEmpty()) append(" | ")
+                val cleanCode = promoCode.trim().uppercase(Locale.getDefault())
+                val offerDescriptor = buildString {
+                    append(cleanCode)
+                    if (!offerTitlePart.isNullOrBlank()) {
+                        append(" ($offerTitlePart)")
+                    } else if (offerPercentPart != null && offerPercentPart > 0) {
+                        append(" ($offerPercentPart% OFF)")
+                    }
+                }
+                append("Offer Applied: $offerDescriptor | Discount: ₹${discountAmount.toInt()} | Original: ₹${subtotal.toInt()}")
             }
             if (notes.isNotBlank()) {
-                if (isNotEmpty()) append(" • ")
+                if (isNotEmpty()) append(" | ")
                 append(notes.trim())
             }
-        }
+        }.take(500)
 
         val booking = Booking(
             id = newBookingId,
@@ -1446,10 +1861,35 @@ class ParlourRepository private constructor() {
         )
         _commissionRecords.value = listOf(commissionRecord) + _commissionRecords.value
 
+        appContext?.let { ctx ->
+            ParlourNotificationHelper.scheduleBookingReminders(ctx, savedBooking)
+        }
         addNotification(
-            "Booking Confirmed ($bookingRef)",
-            "$combinedName on $date at $timeSlot with ${staff.fullName}.",
-            "BOOKING"
+            title = "Booking Confirmed ($bookingRef)",
+            message = "$combinedName on $date at $timeSlot with ${staff.fullName}. 1-day & 2-hour reminders set!",
+            type = "BOOKING",
+            audience = "CUSTOMER",
+            bookingId = savedBooking.id,
+            customerPhone = savedBooking.customerPhone,
+            reminderTag = "1d & 2h Auto-Alert"
+        )
+        addNotification(
+            title = "New Appointment: ${savedBooking.customerName} ($bookingRef)",
+            message = "$combinedName on $date at $timeSlot • ₹${finalAmount.toInt()} • Stylist: ${staff.fullName}",
+            type = "BOOKING",
+            audience = "ADMIN",
+            bookingId = savedBooking.id,
+            customerPhone = savedBooking.customerPhone,
+            showSystemAlert = false
+        )
+        addNotification(
+            title = "Assigned Service ($bookingRef)",
+            message = "${savedBooking.customerName} booked $combinedName on $date at $timeSlot with ${staff.fullName}.",
+            type = "BOOKING",
+            audience = "STAFF",
+            bookingId = savedBooking.id,
+            customerPhone = savedBooking.customerPhone,
+            showSystemAlert = false
         )
 
         return Result.success(savedBooking)
@@ -1517,7 +1957,27 @@ class ParlourRepository private constructor() {
                     }
                 }
             }
-            addNotification("Booking #$targetRef $statusLabel", "Appointment status updated to $statusLabel.", "BOOKING")
+            val updatedBooking = _bookings.value.firstOrNull { it.id == bookingId }
+            addNotification(
+                title = "Booking #$targetRef $statusLabel",
+                message = "$targetService appointment status updated to $statusLabel.",
+                type = "BOOKING",
+                audience = "ALL",
+                bookingId = bookingId,
+                customerPhone = updatedBooking?.customerPhone.orEmpty()
+            )
+            if (newStatus == BookingStatus.COMPLETED) {
+                addNotification(
+                    title = "Service Completed! Rate Your Experience ★",
+                    message = "Aapki $targetService complete ho gayi! Tap karke apna review aur optional photo share karein.",
+                    type = "REVIEW_REQUEST",
+                    audience = "CUSTOMER",
+                    bookingId = bookingId,
+                    customerPhone = updatedBooking?.customerPhone.orEmpty(),
+                    reminderTag = "Share Review + Photo",
+                    showSystemAlert = true
+                )
+            }
         }
     }
 
@@ -1809,11 +2269,21 @@ class ParlourRepository private constructor() {
                     }
                 }
             }
+            val updatedBooking = _bookings.value.firstOrNull { it.id == bookingId }
+            if (updatedBooking != null) {
+                appContext?.let { ctx ->
+                    ParlourNotificationHelper.scheduleBookingReminders(ctx, updatedBooking)
+                }
+            }
         }
+        val targetBooking = _bookings.value.firstOrNull { it.id == bookingId }
         addNotification(
-            "Booking Rescheduled",
-            "Appointment rescheduled to $newDate at $newTimeSlot.",
-            "BOOKING"
+            title = "Booking Rescheduled (${targetBooking?.bookingRef ?: "#$bookingId"})",
+            message = "Appointment moved to $newDate at $newTimeSlot. 1-day & 2-hour reminders updated.",
+            type = "BOOKING",
+            audience = "ALL",
+            bookingId = bookingId,
+            customerPhone = targetBooking?.customerPhone.orEmpty()
         )
     }
 
@@ -1826,47 +2296,132 @@ class ParlourRepository private constructor() {
         gender: String,
         dob: String
     ) {
-        var updatedCust: Customer? = null
-        _customers.value = _customers.value.map {
-            if (it.id == id) {
-                val copy = it.copy(
-                    fullName = name,
-                    email = email,
-                    phone = phone,
-                    address = address,
-                    gender = gender,
-                    dateOfBirth = dob
-                )
-                updatedCust = copy
-                copy
-            } else it
-        }
-        if (_currentCustomer.value?.id == id) {
-            val copy = _currentCustomer.value?.copy(
-                fullName = name,
-                email = email,
-                phone = phone,
-                address = address,
-                gender = gender,
-                dateOfBirth = dob
+        val cleanName = name.trim()
+        val cleanEmail = email.trim()
+        val cleanDigits = phone.filter { it.isDigit() }.takeLast(10)
+        val cleanPhone = if (cleanDigits.length == 10) "+91 $cleanDigits" else phone.trim()
+        val cleanAddress = sanitizeCustomerAddress(address)
+        val base = _customers.value.firstOrNull { it.id == id }
+            ?: _currentCustomer.value?.takeIf { it.id == id }
+            ?: Customer(
+                id = if (id > 0L) id else ((_customers.value.maxOfOrNull { it.id } ?: 100L) + 1L),
+                fullName = cleanName,
+                email = cleanEmail,
+                phone = cleanPhone,
+                address = cleanAddress,
+                gender = gender.ifBlank { "Female" },
+                dateOfBirth = dob.trim(),
+                accountStatus = "ACTIVE"
             )
-            _currentCustomer.value = copy
-            updatedCust = copy ?: updatedCust
-        }
-        localStorage?.saveCustomers(_customers.value)
+        val updated = base.copy(
+            fullName = cleanName,
+            email = cleanEmail,
+            phone = cleanPhone,
+            address = cleanAddress,
+            gender = gender.ifBlank { "Female" },
+            dateOfBirth = dob.trim(),
+            accountStatus = "ACTIVE"
+        )
+        val saved = upsertCustomerLocally(updated, setAsActive = true)
         val ds = firestoreDataSource
-        val target = updatedCust
-        if (ds != null && target != null) {
+        if (ds != null) {
             firestoreScope?.launch {
-                ds.upsertCustomerProfile(target, _parlourSettings.value.adminEmails)
+                ds.upsertCustomerProfile(saved, _parlourSettings.value.adminEmails)
             }
         }
+    }
+
+    /**
+     * Adds a new customer from the Admin / Super Admin Customers directory.
+     * Appends the customer at the bottom of the list with today's join date without
+     * altering the currently signed-in customer session.
+     */
+    fun addCustomerByAdmin(
+        fullName: String,
+        phone: String,
+        email: String = "",
+        address: String = "",
+        notes: String = "",
+        actorRole: String = "Admin"
+    ): Result<Customer> {
+        val cleanName = fullName.trim()
+        val cleanDigits = phone.filter { it.isDigit() }.takeLast(10)
+        if (cleanName.length < 2) {
+            return Result.failure(IllegalArgumentException("Please enter customer name (at least 2 letters)."))
+        }
+        if (cleanDigits.length != 10) {
+            return Result.failure(IllegalArgumentException("Please enter a valid 10-digit phone number."))
+        }
+        val cleanEmail = email.trim()
+        val cleanAddress = sanitizeCustomerAddress(address)
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val nextId = (_customers.value.maxOfOrNull { it.id } ?: 100L) + 1L
+        val newCustomer = Customer(
+            id = nextId,
+            fullName = cleanName,
+            email = cleanEmail,
+            phone = "+91 $cleanDigits",
+            address = cleanAddress,
+            gender = "Female",
+            accountStatus = "ACTIVE",
+            createdAt = todayStr,
+            notes = notes.trim()
+        )
+        val saved = upsertCustomerLocally(newCustomer, setAsActive = false)
+        recordAuditLog(
+            actorRole = actorRole,
+            actionType = "CUSTOMER_ADDED",
+            title = "Added customer ${saved.fullName} (${saved.phone})",
+            details = "Joined on ${saved.createdAt}"
+        )
+        return Result.success(saved)
+    }
+
+    /**
+     * Updates an existing customer's details & notes from Admin / Super Admin Customer Detail view.
+     */
+    fun updateCustomerDetailsByAdmin(
+        customerId: Long,
+        fullName: String,
+        phone: String,
+        email: String,
+        address: String,
+        notes: String,
+        actorRole: String = "Admin"
+    ): Result<Customer> {
+        val existing = _customers.value.firstOrNull { it.id == customerId }
+            ?: return Result.failure(IllegalArgumentException("Customer not found."))
+        val cleanName = fullName.trim().ifBlank { existing.fullName }
+        val cleanDigits = phone.filter { it.isDigit() }.takeLast(10)
+        val formattedPhone = if (cleanDigits.length == 10) "+91 $cleanDigits" else phone.trim().ifBlank { existing.phone }
+        val updated = existing.copy(
+            fullName = cleanName,
+            phone = formattedPhone,
+            email = email.trim(),
+            address = sanitizeCustomerAddress(address),
+            notes = notes.trim()
+        )
+        val updatedList = _customers.value.map { if (it.id == customerId) updated else it }
+        _customers.value = updatedList
+        localStorage?.saveCustomers(updatedList)
+        if (_currentCustomer.value?.id == customerId) {
+            _currentCustomer.value = updated
+            localStorage?.saveActiveCustomerProfile(updated)
+        }
+        recordAuditLog(
+            actorRole = actorRole,
+            actionType = "CUSTOMER_UPDATED",
+            title = "Updated customer ${updated.fullName}",
+            details = if (updated.notes.isNotBlank()) "Notes: ${updated.notes}" else "Contact details updated"
+        )
+        return Result.success(updated)
     }
 
     fun markNotificationAsRead(id: Long) {
         _notifications.value = _notifications.value.map {
             if (it.id == id) it.copy(isRead = true) else it
         }
+        persistNotifications()
     }
 
     // --- Salon Partner Onboarding & SaaS Management ---
@@ -1950,20 +2505,59 @@ class ParlourRepository private constructor() {
         }
     }
 
-    fun addNotification(title: String, message: String, type: String = "INFO") {
+    fun addNotification(
+        title: String,
+        message: String,
+        type: String = "INFO",
+        audience: String = "ALL",
+        bookingId: Long = 0L,
+        customerPhone: String = "",
+        reminderTag: String = "",
+        showSystemAlert: Boolean = true
+    ) {
+        val nextId = (_notifications.value.maxOfOrNull { it.id } ?: 0L) + 1L
         val newNotif = NotificationItem(
-            id = (_notifications.value.maxOfOrNull { it.id } ?: 0L) + 1L,
+            id = nextId,
             title = title,
             message = message,
-            timestamp = "Just now",
+            timestamp = ParlourNotificationHelper.formatShortTimestamp(),
             isRead = false,
-            type = type
+            type = type,
+            audience = audience,
+            bookingId = bookingId,
+            customerPhone = customerPhone,
+            reminderTag = reminderTag
         )
-        _notifications.value = listOf(newNotif) + _notifications.value
+        _notifications.value = (listOf(newNotif) + _notifications.value).take(120)
+        persistNotifications()
+        if (showSystemAlert) {
+            appContext?.let { ctx ->
+                ParlourNotificationHelper.showInstantNotification(
+                    context = ctx,
+                    notificationId = (nextId % 100000L).toInt(),
+                    title = title,
+                    message = message
+                )
+            }
+        }
+    }
+
+    fun getNotificationsForRole(role: UserRole): List<NotificationItem> {
+        val roleAudience = when (role) {
+            UserRole.CUSTOMER -> "CUSTOMER"
+            UserRole.STAFF -> "STAFF"
+            UserRole.SALON_OWNER, UserRole.ADMIN -> "ADMIN"
+        }
+        return _notifications.value.filter { notif ->
+            notif.audience.equals("ALL", ignoreCase = true) ||
+                notif.audience.equals(roleAudience, ignoreCase = true) ||
+                (role == UserRole.ADMIN && notif.audience.equals("STAFF", ignoreCase = true))
+        }
     }
 
     fun markAllNotificationsAsRead() {
         _notifications.value = _notifications.value.map { it.copy(isRead = true) }
+        persistNotifications()
     }
 
     fun getAdminMetrics(): AdminMetrics {
@@ -2360,7 +2954,7 @@ class ParlourRepository private constructor() {
                 inclusions = listOf("MAC/Huda base", "Waterproof setting spray", "Soft waves or bun", "Faux lash application"),
                 imageRes = R.drawable.bridal_look_5
             )
-        )
+        ) + defaultExtraMehndiServices()
         _services.value = servicesList
 
         // 5. Default Customers
@@ -2542,11 +3136,95 @@ class ParlourRepository private constructor() {
 
         // 10. Initial Notifications
         val defaultNotifs = listOf(
-            NotificationItem(1L, "New booking received", "Priya Sharma booked Hair Styling for 10:00 AM", "2 min ago", false, "BOOKING"),
-            NotificationItem(2L, "Platform Commission Settled", "₹248.50 credited for today's completed services", "1 hr ago", false, "COMMISSION"),
-            NotificationItem(3L, "Flat 30% Off Promotion Live", "Seasonal festival discount active for all customer apps", "Yesterday", true, "PROMO")
+            NotificationItem(
+                id = 1L,
+                title = "Welcome to Khushi Beauty Parlour",
+                message = "New offers, booking updates, and 1-day / 2-hour appointment reminders will appear here automatically.",
+                timestamp = "Today",
+                isRead = false,
+                type = "REMINDER",
+                audience = "CUSTOMER"
+            ),
+            NotificationItem(
+                id = 2L,
+                title = "New Booking Alert • Priya Sharma",
+                message = "Hair Styling scheduled for 10:00 AM with Sneha Sharma.",
+                timestamp = "Today",
+                isRead = false,
+                type = "BOOKING",
+                audience = "ADMIN",
+                customerPhone = "+91 98765 43210"
+            ),
+            NotificationItem(
+                id = 3L,
+                title = "Flat 10% OFF • Use Code GLOW10",
+                message = "Apply GLOW10 on any service to unlock instant live savings!",
+                timestamp = "Today",
+                isRead = false,
+                type = "OFFER",
+                audience = "ALL"
+            )
         )
         _notifications.value = defaultNotifs
+
+        // 10b. Initial Parlour Work Gallery (replaced/extended automatically when Admin uploads from Business Profile)
+        _galleryPhotos.value = listOf(
+            GalleryPhoto(
+                id = 1001L,
+                photoKey = "GAL_1001",
+                title = "Royal Bridal HD Makeover",
+                category = "Bridal",
+                caption = "Waterproof HD bridal glam with traditional jewellery setting & dupatta drape.",
+                imageRes = R.drawable.bridal_look_3,
+                uploadedBy = "Khushi Beauty Parlour",
+                uploadedAt = "Featured Work",
+                isActive = true
+            ),
+            GalleryPhoto(
+                id = 1002L,
+                photoKey = "GAL_1002",
+                title = "Soft Glam Party Makeup",
+                category = "Makeup",
+                caption = "Dewy glass-skin finish with rosy blush & soft waves for evening receptions.",
+                imageRes = R.drawable.bridal_look_5,
+                uploadedBy = "Khushi Beauty Parlour",
+                uploadedAt = "Featured Work",
+                isActive = true
+            ),
+            GalleryPhoto(
+                id = 1003L,
+                photoKey = "GAL_1003",
+                title = "Intricate Bridal Mehndi",
+                category = "Mehndi",
+                caption = "Organic Rajasthani full-hand henna design with deep rich stain.",
+                imageRes = R.drawable.bridal_look_4,
+                uploadedBy = "Khushi Beauty Parlour",
+                uploadedAt = "Featured Work",
+                isActive = true
+            ),
+            GalleryPhoto(
+                id = 1004L,
+                photoKey = "GAL_1004",
+                title = "Signature Bridal Hair & Floral Bun",
+                category = "Hair",
+                caption = "Fresh floral gajra bun & glossy blowout styling for wedding functions.",
+                imageRes = R.drawable.bridal_look_1,
+                uploadedBy = "Khushi Beauty Parlour",
+                uploadedAt = "Featured Work",
+                isActive = true
+            ),
+            GalleryPhoto(
+                id = 1005L,
+                photoKey = "GAL_1005",
+                title = "Radiant Hydra Facial Glow",
+                category = "Skin Care",
+                caption = "Pre-bridal brightening facial treatment for natural glass-skin radiance.",
+                imageRes = R.drawable.bridal_look_2,
+                uploadedBy = "Khushi Beauty Parlour",
+                uploadedAt = "Featured Work",
+                isActive = true
+            )
+        )
 
         // 11. Initial AI Hairstyle & Look Try-On Presets
         val defaultAiLooks = listOf(
@@ -3480,46 +4158,60 @@ class ParlourRepository private constructor() {
                 cust.accountStatus != "GUEST"
         } ?: return null
 
-        val active = matched.copy(accountStatus = "ACTIVE")
-        _currentCustomer.value = active
+        val active = upsertCustomerLocally(
+            matched.copy(
+                email = matched.email.takeIf { isValidCustomerEmail(it) } ?: _cloudUserEmail.value.orEmpty(),
+                address = sanitizeCustomerAddress(matched.address),
+                accountStatus = "ACTIVE"
+            ),
+            setAsActive = true
+        )
         _currentRole.value = UserRole.CUSTOMER
         restartRoleScopedFirestoreListeners()
-        localStorage?.saveActiveCustomerPhone(digits10)
         return active
     }
 
-    fun completeFirstTimeCustomerName(phone: String, fullName: String): Customer {
+    fun completeFirstTimeCustomerName(
+        phone: String,
+        fullName: String,
+        email: String = ""
+    ): Customer {
         val digits10 = phone.filter { it.isDigit() }.takeLast(10)
         val cleanName = fullName.trim().ifBlank { "Customer" }
+        val cleanEmail = email.trim().takeIf { isValidCustomerEmail(it) }
+            ?: _currentCustomer.value?.email?.takeIf { isValidCustomerEmail(it) }
+            ?: _cloudUserEmail.value?.takeIf { isValidCustomerEmail(it) }
+            ?: email.trim()
         val formattedPhone = if (digits10.length == 10) "+91 $digits10" else phone.trim()
-        val existing = _customers.value.firstOrNull {
-            digits10.length == 10 && it.phone.filter { ch -> ch.isDigit() }.takeLast(10) == digits10
+        val existing = _customers.value.firstOrNull { cust ->
+            (digits10.length == 10 && cust.phone.filter { ch -> ch.isDigit() }.takeLast(10) == digits10) ||
+                (isValidCustomerEmail(cleanEmail) && cust.email.equals(cleanEmail, ignoreCase = true))
         }
-        val activeCustomer = if (existing != null) {
-            val updated = existing.copy(fullName = cleanName, phone = formattedPhone, accountStatus = "ACTIVE")
-            _customers.value = _customers.value.map { if (it.id == existing.id) updated else it }
-            updated
+        val candidate = if (existing != null) {
+            existing.copy(
+                fullName = cleanName,
+                phone = formattedPhone,
+                email = cleanEmail.ifBlank { existing.email },
+                address = sanitizeCustomerAddress(existing.address),
+                accountStatus = "ACTIVE"
+            )
         } else {
             val nextId = (_customers.value.maxOfOrNull { it.id } ?: 100L) + 1L
-            val created = Customer(
+            Customer(
                 id = nextId,
                 fullName = cleanName,
-                email = _cloudUserEmail.value.orEmpty(),
+                email = cleanEmail,
                 phone = formattedPhone,
-                address = "Khushi Beauty Parlour",
+                address = "",
                 gender = "Female",
                 dateOfBirth = "",
                 accountStatus = "ACTIVE",
                 createdAt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
             )
-            _customers.value = _customers.value + created
-            created
         }
-        _currentCustomer.value = activeCustomer
+        val activeCustomer = upsertCustomerLocally(candidate, setAsActive = true)
         _currentRole.value = UserRole.CUSTOMER
         restartRoleScopedFirestoreListeners()
-        localStorage?.saveCustomers(_customers.value)
-        localStorage?.saveActiveCustomerPhone(digits10.ifBlank { formattedPhone })
         val ds = firestoreDataSource
         if (ds != null) {
             firestoreScope?.launch {
@@ -3530,7 +4222,15 @@ class ParlourRepository private constructor() {
             actionType = "CUSTOMER_JOINED",
             actorRole = cleanName,
             title = "New Customer Registered",
-            details = "$cleanName ($formattedPhone) completed onboarding"
+            details = "$cleanName ($formattedPhone • $cleanEmail) completed profile"
+        )
+        addNotification(
+            title = "New Customer Joined: $cleanName",
+            message = "$cleanName ($formattedPhone) registered on ${activeCustomer.createdAt}.",
+            type = "CUSTOMER",
+            audience = "ADMIN",
+            customerPhone = formattedPhone,
+            showSystemAlert = false
         )
         return activeCustomer
     }
@@ -3545,7 +4245,8 @@ class ParlourRepository private constructor() {
         bookingId: Long,
         rating: Int,
         tags: List<String>,
-        comment: String
+        comment: String,
+        photoBase64: String = ""
     ): Result<com.example.domain.model.BookingReview> {
         val booking = _bookings.value.firstOrNull { it.id == bookingId }
             ?: return Result.failure(Exception("Booking not found."))
@@ -3565,7 +4266,9 @@ class ParlourRepository private constructor() {
             rating = cleanRating,
             tags = tags,
             comment = comment.trim(),
-            createdAt = createdLabel
+            createdAt = createdLabel,
+            photoBase64 = photoBase64.trim(),
+            reviewSource = "App Review"
         )
         _reviews.value = listOf(review) + _reviews.value.filterNot { it.bookingId == bookingId }
         localStorage?.saveReviews(_reviews.value)
@@ -3594,9 +4297,61 @@ class ParlourRepository private constructor() {
             }
         }
         addNotification(
-            "Thank You for Your Review!",
-            "You rated ${booking.serviceName} $cleanRating/5 stars.",
-            "REVIEW"
+            title = "Thank You for Your Review!",
+            message = "You rated ${booking.serviceName} $cleanRating/5 stars.",
+            type = "REVIEW",
+            audience = "CUSTOMER",
+            bookingId = booking.id,
+            customerPhone = booking.customerPhone
+        )
+        addNotification(
+            title = "New ${cleanRating}★ Review by ${booking.customerName}",
+            message = "${booking.serviceName}: ${comment.trim().ifBlank { "Rated $cleanRating stars" }}",
+            type = "REVIEW",
+            audience = "ADMIN",
+            bookingId = booking.id,
+            showSystemAlert = false
+        )
+        return Result.success(review)
+    }
+
+    fun addGoogleBusinessReview(
+        customerName: String,
+        serviceName: String,
+        rating: Int,
+        comment: String,
+        actorRole: String = currentActorLabel()
+    ): Result<com.example.domain.model.BookingReview> {
+        val cleanName = customerName.trim()
+        if (cleanName.length < 2) {
+            return Result.failure(Exception("Please enter reviewer's name."))
+        }
+        val cleanRating = rating.coerceIn(1, 5)
+        val nextId = maxOf((_reviews.value.maxOfOrNull { it.id } ?: 900L) + 1L, System.currentTimeMillis() % 100000L + 950L)
+        val createdLabel = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
+        val review = com.example.domain.model.BookingReview(
+            id = nextId,
+            bookingId = -nextId,
+            bookingRef = "GBP-${nextId % 9999}",
+            customerName = cleanName,
+            serviceName = serviceName.trim().ifBlank { "Parlour Service" },
+            staffName = _parlourSettings.value.parlourName,
+            rating = cleanRating,
+            tags = listOf("Google Business"),
+            comment = comment.trim(),
+            createdAt = createdLabel,
+            photoBase64 = "",
+            reviewSource = "Google Business"
+        )
+        _reviews.value = listOf(review) + _reviews.value
+        localStorage?.saveReviews(_reviews.value)
+        prependAuditEntryLocally(
+            buildAuditEntry(
+                actionType = "GOOGLE_REVIEW_SYNCED",
+                actorRole = actorRole,
+                title = "Google Business Review Added (${cleanRating}★)",
+                details = "$cleanName • ${review.serviceName}"
+            )
         )
         return Result.success(review)
     }
@@ -3654,6 +4409,33 @@ class ParlourRepository private constructor() {
         _bookings.value = listOf(walkInBooking) + _bookings.value
         persistBookings()
 
+        // Ensure walk-in customer is also saved in Total Customers directory with join date
+        val walkInDigits = customerPhone.filter { it.isDigit() }.takeLast(10)
+        if (customerName.trim().length >= 2) {
+            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+            val existingWalkIn = _customers.value.firstOrNull { cust ->
+                (walkInDigits.length == 10 && cust.phone.filter { it.isDigit() }.takeLast(10) == walkInDigits) ||
+                    cust.fullName.equals(customerName.trim(), ignoreCase = true)
+            }
+            if (existingWalkIn == null) {
+                val newCustId = (_customers.value.maxOfOrNull { it.id } ?: 100L) + 1L
+                upsertCustomerLocally(
+                    Customer(
+                        id = newCustId,
+                        fullName = customerName.trim(),
+                        email = "",
+                        phone = if (walkInDigits.length == 10) "+91 $walkInDigits" else customerPhone.trim(),
+                        address = "Walk-in Visit",
+                        gender = "Female",
+                        dateOfBirth = "",
+                        accountStatus = "ACTIVE",
+                        createdAt = todayStr
+                    ),
+                    setAsActive = false
+                )
+            }
+        }
+
         val paymentRecord = PaymentRecord(
             id = (_payments.value.maxOfOrNull { it.id } ?: 700L) + 1L,
             bookingId = walkInBooking.id,
@@ -3675,6 +4457,25 @@ class ParlourRepository private constructor() {
             details = "${walkInBooking.customerName} • ${walkInBooking.serviceName} • ₹${walkInBooking.amount.toInt()} (${walkInBooking.paymentStatus.name})"
         )
         prependAuditEntryLocally(auditEntry)
+
+        addNotification(
+            title = "Walk-in Booking (${walkInBooking.bookingRef})",
+            message = "${walkInBooking.customerName} • ${walkInBooking.serviceName} at ${walkInBooking.timeSlot} with ${walkInBooking.staffName}.",
+            type = "BOOKING",
+            audience = "STAFF",
+            bookingId = walkInBooking.id,
+            customerPhone = walkInBooking.customerPhone,
+            showSystemAlert = false
+        )
+        addNotification(
+            title = "Walk-in Added (${walkInBooking.bookingRef})",
+            message = "${walkInBooking.customerName} • ₹${walkInBooking.amount.toInt()} (${walkInBooking.paymentStatus.name}).",
+            type = "BOOKING",
+            audience = "ADMIN",
+            bookingId = walkInBooking.id,
+            customerPhone = walkInBooking.customerPhone,
+            showSystemAlert = false
+        )
 
         val ds = firestoreDataSource
         if (ds != null) {
@@ -3811,6 +4612,12 @@ class ParlourRepository private constructor() {
                 }
             }
         }
+        addNotification(
+            title = "New Offer: ${coupon.title} (${coupon.discountPercent}% OFF)",
+            message = "Apply code ${coupon.code} on ${coupon.category} services to get ${coupon.discountPercent}% instant discount!",
+            type = "OFFER",
+            audience = "ALL"
+        )
     }
 
     fun deleteOfferCoupon(couponId: Long) {
@@ -4070,6 +4877,163 @@ class ParlourRepository private constructor() {
                 if (res.isFailure) {
                     _firestoreSyncError.value = extractFriendlyError(
                         res.exceptionOrNull() ?: Exception("Admin access sync failed")
+                    )
+                }
+            }
+        }
+    }
+
+    // --- BUSINESS PROFILE ABOUT & WORK GALLERY (LIVE SYNC TO ALL CUSTOMERS) ---
+
+    fun updateParlourAbout(
+        aboutBio: String,
+        parlourAddress: String,
+        actorRole: String = currentActorLabel()
+    ) {
+        val current = _parlourSettings.value
+        val updated = current.copy(
+            aboutBio = aboutBio.trim().ifBlank { current.aboutBio },
+            parlourAddress = parlourAddress.trim().ifBlank { current.parlourAddress }
+        )
+        _parlourSettings.value = updated
+        persistSettings()
+        val auditEntry = buildAuditEntry(
+            actionType = "ABOUT_UPDATED",
+            actorRole = actorRole,
+            title = "Business Profile Updated",
+            details = "Updated parlour About bio & address (${updated.parlourAddress})"
+        )
+        prependAuditEntryLocally(auditEntry)
+        val ds = firestoreDataSource
+        if (ds != null) {
+            firestoreScope?.launch {
+                val res = ds.saveParlourSettings(updated, auditEntry)
+                if (res.isFailure) {
+                    _firestoreSyncError.value = extractFriendlyError(
+                        res.exceptionOrNull() ?: Exception("Business profile sync failed")
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateGoogleBusinessIntegration(
+        googleBusinessEmail: String,
+        googleBusinessProfileUrl: String,
+        googleReviewUrl: String,
+        parlourAddress: String,
+        parlourMapsUrl: String,
+        enableGoogleReviewPrompt: Boolean,
+        isGoogleBusinessLinked: Boolean,
+        actorRole: String = currentActorLabel()
+    ) {
+        val current = _parlourSettings.value
+        val cleanEmail = googleBusinessEmail.trim().lowercase(Locale.US)
+            .ifBlank { _cloudUserEmail.value.orEmpty().ifBlank { current.googleBusinessEmail } }
+        val updated = current.copy(
+            googleBusinessEmail = cleanEmail,
+            googleBusinessProfileUrl = googleBusinessProfileUrl.trim(),
+            googleReviewUrl = googleReviewUrl.trim(),
+            parlourAddress = parlourAddress.trim().ifBlank { current.parlourAddress },
+            parlourMapsUrl = parlourMapsUrl.trim(),
+            enableGoogleReviewPrompt = enableGoogleReviewPrompt,
+            isGoogleBusinessLinked = isGoogleBusinessLinked ||
+                googleBusinessProfileUrl.trim().isNotBlank() ||
+                googleReviewUrl.trim().isNotBlank()
+        )
+        _parlourSettings.value = updated
+        syncSalonFromSettings(updated)
+        persistSettings()
+        val auditEntry = buildAuditEntry(
+            actionType = "GOOGLE_BUSINESS_UPDATED",
+            actorRole = actorRole,
+            title = "Google Business & Map Integration Updated",
+            details = "Email: $cleanEmail • Address: ${updated.parlourAddress}"
+        )
+        prependAuditEntryLocally(auditEntry)
+        val ds = firestoreDataSource
+        if (ds != null) {
+            firestoreScope?.launch {
+                val res = ds.saveParlourSettings(updated, auditEntry)
+                if (res.isFailure) {
+                    _firestoreSyncError.value = extractFriendlyError(
+                        res.exceptionOrNull() ?: Exception("Google Business settings sync failed")
+                    )
+                }
+            }
+        }
+    }
+
+    fun addGalleryPhoto(
+        title: String,
+        category: String,
+        caption: String,
+        imageBase64: String,
+        uploadedBy: String = _parlourSettings.value.parlourName
+    ): GalleryPhoto {
+        val nextId = maxOf((_galleryPhotos.value.maxOfOrNull { it.id } ?: 1000L) + 1L, System.currentTimeMillis() % 1000000L + 1000L)
+        val dateLabel = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
+        val photo = GalleryPhoto(
+            id = nextId,
+            photoKey = "GAL_$nextId",
+            title = title.trim().ifBlank { "$category Makeover" },
+            category = category.trim().ifBlank { "Bridal" },
+            caption = caption.trim(),
+            imageBase64 = imageBase64,
+            imageUrl = "",
+            imageRes = 0,
+            uploadedBy = uploadedBy.ifBlank { "Khushi Beauty Parlour" },
+            uploadedAt = dateLabel,
+            isActive = true
+        )
+        _galleryPhotos.value = listOf(photo) + _galleryPhotos.value
+        persistGalleryPhotos()
+        val auditEntry = buildAuditEntry(
+            actionType = "GALLERY_PHOTO_ADDED",
+            actorRole = currentActorLabel(),
+            title = "Work Photo Uploaded (${photo.category})",
+            details = "${photo.title} added to Business Profile Gallery"
+        )
+        prependAuditEntryLocally(auditEntry)
+        val ds = firestoreDataSource
+        if (ds != null) {
+            firestoreScope?.launch {
+                val res = ds.upsertGalleryPhoto(photo, auditEntry)
+                if (res.isFailure) {
+                    _firestoreSyncError.value = extractFriendlyError(
+                        res.exceptionOrNull() ?: Exception("Gallery photo upload sync failed")
+                    )
+                }
+            }
+        }
+        addNotification(
+            title = "New Parlour Work Added: ${photo.title}",
+            message = "Check out our latest ${photo.category} makeover in your Profile Gallery!",
+            type = "GALLERY",
+            audience = "CUSTOMER",
+            showSystemAlert = false
+        )
+        return photo
+    }
+
+    fun deleteGalleryPhoto(photoId: Long) {
+        val target = _galleryPhotos.value.firstOrNull { it.id == photoId } ?: return
+        _galleryPhotos.value = _galleryPhotos.value.filterNot { it.id == photoId }
+        persistGalleryPhotos()
+        val auditEntry = buildAuditEntry(
+            actionType = "GALLERY_PHOTO_DELETED",
+            actorRole = currentActorLabel(),
+            title = "Gallery Photo Removed",
+            details = "Removed ${target.title} (${target.category})"
+        )
+        prependAuditEntryLocally(auditEntry)
+        val ds = firestoreDataSource
+        if (ds != null) {
+            firestoreScope?.launch {
+                val res = ds.deleteGalleryPhoto(photoId, auditEntry)
+                if (res.isFailure) {
+                    _firestoreSyncError.value = extractFriendlyError(
+                        res.exceptionOrNull() ?: Exception("Delete gallery photo sync failed")
                     )
                 }
             }
