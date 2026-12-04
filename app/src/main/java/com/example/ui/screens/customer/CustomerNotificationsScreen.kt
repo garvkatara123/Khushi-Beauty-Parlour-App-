@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -368,7 +369,7 @@ fun CustomerNotificationsScreen(
                             color = Color(0xFF23191E)
                         )
                     }
-                    items(upcomingReminders, key = { "rem_${it.booking.id}" }) { reminder ->
+                    itemsIndexed(upcomingReminders, key = { idx, item -> "rem_${item.booking.id}_$idx" }) { _, reminder ->
                         UpcomingReminderCard(
                             reminder = reminder,
                             whatsappButtonLabel = "Save Reminder on WhatsApp",
@@ -443,7 +444,7 @@ fun CustomerNotificationsScreen(
                         }
                     }
                 } else {
-                    items(filteredNotifications, key = { it.id }) { notif ->
+                    itemsIndexed(filteredNotifications, key = { idx, item -> "notif_${item.id}_$idx" }) { _, notif ->
                         NotificationFeedCard(
                             notif = notif,
                             showWhatsAppCustomerButton = false,
@@ -570,7 +571,7 @@ fun RoleNotificationsDialog(
                                 color = Color(0xFF23191E)
                             )
                         }
-                        items(upcomingReminders, key = { "role_rem_${it.booking.id}" }) { reminder ->
+                        itemsIndexed(upcomingReminders, key = { idx, item -> "role_rem_${item.booking.id}_$idx" }) { _, reminder ->
                             UpcomingReminderCard(
                                 reminder = reminder,
                                 whatsappButtonLabel = "WhatsApp Customer Reminder",
@@ -609,7 +610,7 @@ fun RoleNotificationsDialog(
                             )
                         }
                     } else {
-                        items(roleNotifications, key = { "role_notif_${it.id}" }) { notif ->
+                        itemsIndexed(roleNotifications, key = { idx, item -> "role_notif_${item.id}_$idx" }) { _, notif ->
                             NotificationFeedCard(
                                 notif = notif,
                                 showWhatsAppCustomerButton = notif.customerPhone.filter { it.isDigit() }.length >= 10,

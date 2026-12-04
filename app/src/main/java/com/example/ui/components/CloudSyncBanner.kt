@@ -62,7 +62,10 @@ fun CloudSyncBanner(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
+    val firebaseUser = runCatching { Firebase.auth.currentUser }.getOrNull()
 
     val isSyncActive by viewModel.isFirestoreSyncActive.collectAsState()
     val cloudEmail by viewModel.cloudUserEmail.collectAsState()
@@ -72,15 +75,15 @@ fun CloudSyncBanner(
     var isConnecting by remember { mutableStateOf(false) }
     var localAuthError by remember { mutableStateOf<String?>(null) }
 
-    val isConnected = isSyncActive || !cloudEmail.isNullOrBlank() || Firebase.auth.currentUser != null
+    val isConnected = isSyncActive || !cloudEmail.isNullOrBlank() || firebaseUser != null
     val activeError = localAuthError ?: syncError
     val displaySyncEmail = cloudEmail?.takeIf { it.isNotBlank() }
-        ?: Firebase.auth.currentUser?.email?.takeIf { it.isNotBlank() }
+        ?: firebaseUser?.email?.takeIf { it.isNotBlank() }
         ?: currentCustomer?.email?.takeIf { it.isNotBlank() }
         ?: "Auto-synced across devices"
 
-    LaunchedEffect(isConnected) {
-        if (!isConnected && Firebase.auth.currentUser == null) {
+    LaunchedEffect(isConnected, credentialManager) {
+        if (!isConnected && firebaseUser == null && credentialManager != null) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -185,6 +188,10 @@ fun CloudSyncBanner(
                     } else {
                         Button(
                             onClick = {
+                                if (credentialManager == null) {
+                                    localAuthError = "Google Sign-In unavailable on this device."
+                                    return@Button
+                                }
                                 localAuthError = null
                                 isConnecting = true
                                 onGoogleSignInClicked(

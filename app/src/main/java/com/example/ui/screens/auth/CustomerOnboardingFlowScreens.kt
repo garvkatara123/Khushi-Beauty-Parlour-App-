@@ -117,7 +117,9 @@ fun CustomerOtpLoginScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     var phoneInput by remember { mutableStateOf("") }
     var isSendingOtp by remember { mutableStateOf(false) }
@@ -319,13 +321,15 @@ fun CustomerOtpLoginScreen(
                                         val isCompleteReturning = viewModel.hasCompleteCustomerProfileForPhone(digits)
                                         if (isCompleteReturning) {
                                             viewModel.loginVerifiedPhoneCustomer(digits)
-                                            attemptAutoSignIn(
-                                                context = context,
-                                                credentialManager = credentialManager,
-                                                onAuthSuccess = {},
-                                                onUnauthenticated = {},
-                                                scope = coroutineScope
-                                            )
+                                            if (credentialManager != null) {
+                                                attemptAutoSignIn(
+                                                    context = context,
+                                                    credentialManager = credentialManager,
+                                                    onAuthSuccess = {},
+                                                    onUnauthenticated = {},
+                                                    scope = coroutineScope
+                                                )
+                                            }
                                             onGoogleLoginComplete(false)
                                         } else {
                                             viewModel.setPendingOtpSession(digits, "", null)
@@ -389,6 +393,10 @@ fun CustomerOtpLoginScreen(
                         OutlinedButton(
                             onClick = {
                                 errorMessage = null
+                                if (credentialManager == null) {
+                                    errorMessage = "Google Sign-In is unavailable on this device. Please use Mobile OTP."
+                                    return@OutlinedButton
+                                }
                                 isGoogleSigningIn = true
                                 onGoogleSignInClicked(
                                     context = context,
@@ -497,7 +505,9 @@ fun OtpVerifyScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     val phone by viewModel.pendingLoginPhone.collectAsState()
     val verificationId by viewModel.pendingOtpVerificationId.collectAsState()
@@ -703,13 +713,15 @@ fun OtpVerifyScreen(
                                         val isCompleteReturning = viewModel.hasCompleteCustomerProfileForPhone(phone)
                                         if (isCompleteReturning) {
                                             viewModel.loginVerifiedPhoneCustomer(phone)
-                                            attemptAutoSignIn(
-                                                context = context,
-                                                credentialManager = credentialManager,
-                                                onAuthSuccess = {},
-                                                onUnauthenticated = {},
-                                                scope = coroutineScope
-                                            )
+                                            if (credentialManager != null) {
+                                                attemptAutoSignIn(
+                                                    context = context,
+                                                    credentialManager = credentialManager,
+                                                    onAuthSuccess = {},
+                                                    onUnauthenticated = {},
+                                                    scope = coroutineScope
+                                                )
+                                            }
                                             onReturningUser()
                                         } else {
                                             onFirstTimeUser()
@@ -764,13 +776,15 @@ fun OtpVerifyScreen(
                                             val isCompleteReturning = viewModel.hasCompleteCustomerProfileForPhone(phone)
                                             if (isCompleteReturning) {
                                                 viewModel.loginVerifiedPhoneCustomer(phone)
-                                                attemptAutoSignIn(
-                                                    context = context,
-                                                    credentialManager = credentialManager,
-                                                    onAuthSuccess = {},
-                                                    onUnauthenticated = {},
-                                                    scope = coroutineScope
-                                                )
+                                                if (credentialManager != null) {
+                                                    attemptAutoSignIn(
+                                                        context = context,
+                                                        credentialManager = credentialManager,
+                                                        onAuthSuccess = {},
+                                                        onUnauthenticated = {},
+                                                        scope = coroutineScope
+                                                    )
+                                                }
                                                 onReturningUser()
                                             } else {
                                                 onFirstTimeUser()
@@ -832,7 +846,9 @@ fun EnterNameScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     val pendingPhone by viewModel.pendingLoginPhone.collectAsState()
     val currentCustomer by viewModel.currentCustomer.collectAsState()
@@ -841,7 +857,7 @@ fun EnterNameScreen(
     val initialName = remember {
         currentCustomer?.fullName
             ?.takeIf { it.isNotBlank() && !it.equals("Guest", ignoreCase = true) && !it.equals("Khushi Customer", ignoreCase = true) }
-            ?: Firebase.auth.currentUser?.displayName.orEmpty()
+            ?: runCatching { Firebase.auth.currentUser?.displayName }.getOrNull().orEmpty()
     }
     val initialPhone = remember {
         pendingPhone.ifBlank { currentCustomer?.phone.orEmpty() }
@@ -851,7 +867,7 @@ fun EnterNameScreen(
     val initialEmail = remember {
         currentCustomer?.email?.takeIf { viewModel.isValidCustomerEmail(it) }
             ?: cloudEmail?.takeIf { viewModel.isValidCustomerEmail(it) }
-            ?: Firebase.auth.currentUser?.email?.takeIf { viewModel.isValidCustomerEmail(it) }
+            ?: runCatching { Firebase.auth.currentUser?.email }.getOrNull()?.takeIf { viewModel.isValidCustomerEmail(it) }
             ?: ""
     }
 
@@ -866,7 +882,7 @@ fun EnterNameScreen(
         if (fullNameInput.isBlank()) {
             val loadedName = currentCustomer?.fullName
                 ?.takeIf { it.isNotBlank() && !it.equals("Guest", ignoreCase = true) && !it.equals("Khushi Customer", ignoreCase = true) }
-                ?: Firebase.auth.currentUser?.displayName.orEmpty()
+                ?: runCatching { Firebase.auth.currentUser?.displayName }.getOrNull().orEmpty()
             if (loadedName.isNotBlank()) fullNameInput = loadedName
         }
         if (phoneInput.isBlank()) {
@@ -878,7 +894,7 @@ fun EnterNameScreen(
         if (emailInput.isBlank()) {
             val loadedEmail = currentCustomer?.email?.takeIf { viewModel.isValidCustomerEmail(it) }
                 ?: cloudEmail?.takeIf { viewModel.isValidCustomerEmail(it) }
-                ?: Firebase.auth.currentUser?.email?.takeIf { viewModel.isValidCustomerEmail(it) }
+                ?: runCatching { Firebase.auth.currentUser?.email }.getOrNull()?.takeIf { viewModel.isValidCustomerEmail(it) }
                 ?: ""
             if (loadedEmail.isNotBlank()) emailInput = loadedEmail
         }
@@ -1101,7 +1117,7 @@ fun EnterNameScreen(
 
                                 viewModel.completeFirstTimeCustomerName(cleanPhone, cleanName, cleanEmail)
 
-                                if (Firebase.auth.currentUser != null) {
+                                if (runCatching { Firebase.auth.currentUser }.getOrNull() != null || credentialManager == null) {
                                     onNameSaved()
                                 } else {
                                     // Activate Live Cloud Sync automatically once so customer never has to tap Sync again
