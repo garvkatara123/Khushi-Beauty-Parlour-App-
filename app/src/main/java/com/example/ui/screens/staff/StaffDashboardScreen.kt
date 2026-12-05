@@ -24,19 +24,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Spa
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Button
@@ -88,6 +93,7 @@ import com.example.domain.model.ServiceItem
 import com.example.domain.model.UserRole
 import com.example.domain.model.parseBookingNotesMetadata
 import com.example.ui.components.CloudSyncBanner
+import com.example.ui.components.RoleProfileDialog
 import com.example.ui.components.resolveServiceImageRes
 import com.example.ui.screens.customer.NotificationBellButton
 import com.example.ui.screens.customer.RoleNotificationsDialog
@@ -112,13 +118,17 @@ fun StaffDashboardScreen(
     val currentStaff by viewModel.currentStaff.collectAsState()
     val staffList by viewModel.staffList.collectAsState()
     val bookings by viewModel.bookings.collectAsState()
+    val reviews by viewModel.reviews.collectAsState()
     val services by viewModel.services.collectAsState()
     val clockTimestamp by viewModel.staffClockTimestamp.collectAsState()
     val allNotifications by viewModel.notifications.collectAsState()
+    val cloudEmail by viewModel.cloudUserEmail.collectAsState()
 
     val staff = currentStaff ?: staffList.firstOrNull()
-    var selectedTab by remember { mutableStateOf("Active") } // Active | Completed
+    val todayDateKey = remember { currentStaffTodayKey() }
+    var selectedTab by remember { mutableStateOf("Today") } // Today | Active | Completed | Reviews
     var showNotificationsDialog by remember { mutableStateOf(false) }
+    var showProfileDialog by remember { mutableStateOf(false) }
     var zoomedMehndiPattern by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
     val staffUnreadCount = remember(allNotifications) {
@@ -133,17 +143,28 @@ fun StaffDashboardScreen(
                 (staff.fullName.isNotBlank() && b.staffName.equals(staff.fullName, ignoreCase = true))
         }
     }
+    val todayBookings = remember(scopedBookings, todayDateKey) {
+        filterStaffTodayBookings(scopedBookings, todayDateKey)
+    }
     val activeBookings = remember(scopedBookings) {
-        scopedBookings.filter {
-            it.status == BookingStatus.PENDING ||
-                it.status == BookingStatus.CONFIRMED ||
-                it.status == BookingStatus.IN_PROGRESS
-        }
+        filterStaffActiveUpcomingBookings(scopedBookings)
     }
     val completedBookings = remember(scopedBookings) {
-        scopedBookings.filter { it.status == BookingStatus.COMPLETED }
+        filterStaffCompletedBookings(scopedBookings)
     }
-    val displayedList = if (selectedTab == "Active") activeBookings else completedBookings
+    val staffReviews = remember(reviews, scopedBookings, staff?.fullName) {
+        filterStaffReviews(
+            allReviews = reviews,
+            staffBookings = scopedBookings,
+            staffFullName = staff?.fullName.orEmpty()
+        )
+    }
+    val displayedList = when (selectedTab) {
+        "Today" -> todayBookings
+        "Active" -> activeBookings
+        "Completed" -> completedBookings
+        else -> emptyList()
+    }
 
     Column(
         modifier = modifier
@@ -211,18 +232,16 @@ fun StaffDashboardScreen(
                             modifier = Modifier.testTag("staff_notifications_button")
                         )
                         IconButton(
-                            onClick = {
-                                viewModel.logout()
-                                onLogout()
-                            },
+                            onClick = { showProfileDialog = true },
                             modifier = Modifier
                                 .size(48.dp)
-                                .testTag("staff_logout_button")
+                                .testTag("staff_profile_button")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                                contentDescription = "Logout",
-                                tint = Color.White
+                                imageVector = Icons.Default.AccountCircle,
+                                contentDescription = "Staff Profile",
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
                             )
                         }
                     }
@@ -286,54 +305,129 @@ fun StaffDashboardScreen(
                 .testTag("staff_my_appointments_header")
         )
 
-        // Quick Count Summary + Filter Tabs
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+        // 4 Clean Scrollable Tabs: Today | Active (Upcoming) | Completed | Reviews
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            FilterChip(
-                selected = selectedTab == "Active",
-                onClick = { selectedTab = "Active" },
-                label = {
-                    Text(
-                        "Active (${activeBookings.size})",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.5.sp
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = RosePrimary,
-                    selectedLabelColor = Color.White,
-                    containerColor = Color.White
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("staff_tab_active")
-            )
-            FilterChip(
-                selected = selectedTab == "Completed",
-                onClick = { selectedTab = "Completed" },
-                label = {
-                    Text(
-                        "Completed (${completedBookings.size})",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.5.sp
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = RosePrimary,
-                    selectedLabelColor = Color.White,
-                    containerColor = Color.White
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("staff_tab_completed")
-            )
+            item {
+                FilterChip(
+                    selected = selectedTab == "Today",
+                    onClick = { selectedTab = "Today" },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Today,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            "Today (${todayBookings.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = RosePrimary,
+                        selectedLabelColor = Color.White,
+                        selectedLeadingIconColor = Color.White,
+                        containerColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("staff_tab_today")
+                )
+            }
+            item {
+                FilterChip(
+                    selected = selectedTab == "Active",
+                    onClick = { selectedTab = "Active" },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            "Active (${activeBookings.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = RosePrimary,
+                        selectedLabelColor = Color.White,
+                        selectedLeadingIconColor = Color.White,
+                        containerColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("staff_tab_active")
+                )
+            }
+            item {
+                FilterChip(
+                    selected = selectedTab == "Completed",
+                    onClick = { selectedTab = "Completed" },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            "Completed (${completedBookings.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = RosePrimary,
+                        selectedLabelColor = Color.White,
+                        selectedLeadingIconColor = Color.White,
+                        containerColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("staff_tab_completed")
+                )
+            }
+            item {
+                FilterChip(
+                    selected = selectedTab == "Reviews",
+                    onClick = { selectedTab = "Reviews" },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.RateReview,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            "Reviews (${staffReviews.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = RosePrimary,
+                        selectedLabelColor = Color.White,
+                        selectedLeadingIconColor = Color.White,
+                        containerColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("staff_tab_reviews")
+                )
+            }
         }
 
-        if (displayedList.isEmpty()) {
+        if (selectedTab == "Reviews") {
+            StaffReviewsTabContent(
+                reviews = staffReviews,
+                staffName = staff?.fullName ?: "You",
+                modifier = Modifier.weight(1f)
+            )
+        } else if (displayedList.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -357,17 +451,35 @@ fun StaffDashboardScreen(
                     }
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = if (selectedTab == "Active") "No Active Appointments" else "No Completed Services Yet",
+                        text = when (selectedTab) {
+                            "Today" -> "No Bookings Scheduled for Today"
+                            "Active" -> "No Upcoming Active Bookings"
+                            else -> "No Completed Services Yet"
+                        },
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF1E1A1D)
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "New appointments assigned to you will appear here live.",
+                        text = if (selectedTab == "Today" && activeBookings.isNotEmpty()) {
+                            "You have ${activeBookings.size} upcoming booking${if (activeBookings.size == 1) "" else "s"} in the Active tab."
+                        } else {
+                            "New appointments assigned to you will appear here live."
+                        },
                         fontSize = 12.5.sp,
                         color = Color(0xFF7A6D72)
                     )
+                    if (selectedTab == "Today" && activeBookings.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedButton(
+                            onClick = { selectedTab = "Active" },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, RosePrimary)
+                        ) {
+                            Text("View Upcoming Active (${activeBookings.size})", color = RosePrimary, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         } else {
@@ -376,7 +488,7 @@ fun StaffDashboardScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(displayedList, key = { it.id }) { booking ->
+                itemsIndexed(displayedList, key = { idx, booking -> "staff_bk_${booking.id}_$idx" }) { _, booking ->
                     StaffAppointmentCard(
                         booking = booking,
                         services = services,
@@ -389,10 +501,12 @@ fun StaffDashboardScreen(
                             Toast.makeText(context, "Completed ${booking.serviceName}", Toast.LENGTH_SHORT).show()
                         },
                         onCallCustomer = {
-                            val dial = booking.customerPhone.replace(" ", "")
-                            if (dial.isNotBlank()) {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$dial")))
+                            if (!shouldHideCustomerPhoneForStaff(booking.status)) {
+                                val dial = booking.customerPhone.replace(" ", "")
+                                if (dial.isNotBlank()) {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$dial")))
+                                    }
                                 }
                             }
                         },
@@ -411,6 +525,23 @@ fun StaffDashboardScreen(
             viewModel = viewModel,
             role = UserRole.STAFF,
             onDismiss = { showNotificationsDialog = false }
+        )
+    }
+
+    if (showProfileDialog) {
+        RoleProfileDialog(
+            viewModel = viewModel,
+            role = UserRole.STAFF,
+            displayName = staff?.fullName ?: "Parlour Staff",
+            phoneNumber = staff?.phone.orEmpty(),
+            emailAddress = staff?.email?.takeIf { it.isNotBlank() } ?: cloudEmail.orEmpty(),
+            subtitle = staff?.specialization ?: "Stylist",
+            logoutTestTag = "staff_logout_button",
+            onDismiss = { showProfileDialog = false },
+            onLogout = {
+                viewModel.logout()
+                onLogout()
+            }
         )
     }
 
@@ -470,6 +601,7 @@ private fun StaffAppointmentCard(
             .testTag("staff_booking_card_${booking.id}")
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val hideCustomerContact = shouldHideCustomerPhoneForStaff(booking.status)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -482,23 +614,53 @@ private fun StaffAppointmentCard(
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF1E1A1D)
                     )
-                    Text(
-                        text = "#${booking.bookingRef} • ${booking.customerPhone}",
-                        fontSize = 12.sp,
-                        color = Color(0xFF7A6D72)
-                    )
+                    if (hideCustomerContact) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.testTag("staff_phone_hidden_${booking.id}")
+                        ) {
+                            Text(
+                                text = "#${booking.bookingRef} • ",
+                                fontSize = 12.sp,
+                                color = Color(0xFF7A6D72)
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Contact hidden",
+                                tint = Color(0xFF8E7B82),
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "Number hidden after completion",
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF8E7B82),
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "#${booking.bookingRef} • ${booking.customerPhone}",
+                            fontSize = 12.sp,
+                            color = Color(0xFF7A6D72)
+                        )
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onCallCustomer,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Call,
-                            contentDescription = "Call Customer",
-                            tint = RosePrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    if (!hideCustomerContact) {
+                        IconButton(
+                            onClick = onCallCustomer,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("staff_call_customer_${booking.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Call,
+                                contentDescription = "Call Customer",
+                                tint = RosePrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                     Surface(
                         shape = RoundedCornerShape(16.dp),

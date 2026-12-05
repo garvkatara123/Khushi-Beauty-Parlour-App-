@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -392,7 +393,7 @@ fun CustomerHomeScreen(
                 }
             }
 
-            items(popularServices, key = { it.id }) { service ->
+            itemsIndexed(popularServices, key = { idx, service -> "pop_svc_${service.id}_$idx" }) { _, service ->
                 val isSelected = selectedServices.any { it.id == service.id }
                 HomePopularServiceCard(
                     service = service,

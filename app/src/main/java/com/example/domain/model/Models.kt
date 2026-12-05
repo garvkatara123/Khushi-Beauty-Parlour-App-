@@ -118,7 +118,8 @@ data class Booking(
     val salonName: String = "Khushi Beauty Parlour",
     val bookingKey: String = "",
     val customerKey: String = "",
-    val staffKey: String = ""
+    val staffKey: String = "",
+    val completedDate: String = ""
 )
 
 data class PaymentRecord(

@@ -215,6 +215,13 @@ data class FirestoreBookingDoc(
         val parsedStatus = runCatching { BookingStatus.valueOf(status) }.getOrDefault(BookingStatus.CONFIRMED)
         val parsedMethod = runCatching { PaymentMethod.valueOf(paymentMethod) }.getOrDefault(PaymentMethod.UPI)
         val parsedPayment = runCatching { PaymentStatus.valueOf(paymentStatus) }.getOrDefault(PaymentStatus.PENDING)
+        val resolvedCompletedDate = if (parsedStatus == BookingStatus.COMPLETED) {
+            updatedAt?.toDate()?.let { dt ->
+                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(dt)
+            } ?: date
+        } else {
+            ""
+        }
         return Booking(
             id = resolvedId,
             bookingRef = bookingRef,
@@ -238,7 +245,8 @@ data class FirestoreBookingDoc(
             salonName = salonName,
             bookingKey = bookingKey.ifBlank { id },
             customerKey = customerKey.ifBlank { "CUST_$userId" },
-            staffKey = staffKey.ifBlank { "STAFF_$staffId" }
+            staffKey = staffKey.ifBlank { "STAFF_$staffId" },
+            completedDate = resolvedCompletedDate
         )
     }
 }

@@ -118,7 +118,6 @@ fun CustomerProfileScreen(
     val parlourSettings by viewModel.parlourSettings.collectAsState()
     val galleryPhotos by viewModel.galleryPhotos.collectAsState()
 
-    var showPortalDialog by remember { mutableStateOf(false) }
     var showReviewsDialog by remember { mutableStateOf(false) }
 
     val displayName = customer?.fullName?.takeIf { it.isNotBlank() } ?: "Customer"
@@ -497,46 +496,9 @@ fun CustomerProfileScreen(
                 Text("Logout", color = Color(0xFFC62828), fontWeight = FontWeight.Bold)
             }
 
-            // Discreet Staff / Admin / Super Admin Portal Login
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = SoftPinkCreamCard.copy(alpha = 0.95f),
-                border = BorderStroke(1.2.dp, RoseGoldBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showPortalDialog = true }
-                    .testTag("profile_portal_login_row")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(vertical = 14.dp, horizontal = 16.dp)
-                ) {
-                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = HotPinkAccent, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Staff / Admin / Super Admin Portal",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF4A3D42)
-                    )
-                }
-            }
-
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
-    }
-
-    if (showPortalDialog) {
-        PortalRoleLoginDialog(
-            viewModel = viewModel,
-            onDismiss = { showPortalDialog = false },
-            onPortalAuthenticated = { role ->
-                showPortalDialog = false
-                onPortalAuthenticated(role)
-            }
-        )
     }
 
     if (showReviewsDialog) {

@@ -122,7 +122,6 @@ fun ParlourNavGraph(
 
     val handleLogoutToLogin: () -> Unit = {
         viewModel.logout()
-        onGoogleSignOut()
         navController.navigate(Screen.Login.route) {
             popUpTo(0) { inclusive = true }
             launchSingleTop = true

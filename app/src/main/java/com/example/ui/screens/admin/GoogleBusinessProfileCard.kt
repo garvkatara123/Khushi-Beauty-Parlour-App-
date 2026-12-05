@@ -292,13 +292,13 @@ fun GoogleBusinessProfileIntegrationCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Prompt Google Review After App Review",
+                        text = "Auto-Forward Reviews Directly to Google Business",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                         color = Color(0xFF1E1A1D)
                     )
                     Text(
-                        text = "After submitting a service review, customers get a 1-tap button to post on your Google Business Profile too.",
+                        text = "Every customer review automatically forwards directly to your Google Business review link with their name & review copied — no extra popup.",
                         fontSize = 11.sp,
                         color = Color(0xFF6B5D62)
                     )

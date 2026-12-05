@@ -52,14 +52,15 @@ import com.example.ui.theme.RosePrimary
 fun resolveServiceImageRes(service: ServiceItem): Int {
     if (service.imageRes != 0) return service.imageRes
     return when {
-        service.category.contains("Hair", ignoreCase = true) -> R.drawable.bridal_look_1
-        service.category.contains("Facial", ignoreCase = true) -> R.drawable.bridal_look_2
-        service.category.contains("Skin", ignoreCase = true) -> R.drawable.bridal_look_2
-        service.category.contains("Makeup", ignoreCase = true) -> R.drawable.bridal_look_3
+        service.category.contains("Hair", ignoreCase = true) -> R.drawable.img_cat_haircare
+        service.category.contains("Facial", ignoreCase = true) -> R.drawable.img_cat_facial
+        service.category.contains("Skin", ignoreCase = true) -> R.drawable.img_product_skincare
+        service.category.contains("Wax", ignoreCase = true) -> R.drawable.img_cat_waxing
+        service.category.contains("Makeup", ignoreCase = true) -> R.drawable.img_product_makeup
         service.category.contains("Mehndi", ignoreCase = true) || service.category.contains("Mehandi", ignoreCase = true) -> R.drawable.bridal_look_4
-        service.category.contains("Nail", ignoreCase = true) -> R.drawable.bridal_look_5
-        service.category.contains("Spa", ignoreCase = true) -> R.drawable.founder_seema_katara
-        else -> R.drawable.bridal_look_1
+        service.category.contains("Nail", ignoreCase = true) -> R.drawable.img_cat_nails
+        service.category.contains("Spa", ignoreCase = true) -> R.drawable.img_cat_spa_more
+        else -> R.drawable.img_cat_haircare
     }
 }
 

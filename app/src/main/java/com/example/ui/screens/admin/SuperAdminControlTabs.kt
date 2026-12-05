@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -105,7 +106,7 @@ fun SuperAdminOffersTab(viewModel: ParlourViewModel) {
             }
         }
 
-        items(coupons, key = { it.id }) { coupon ->
+        itemsIndexed(coupons, key = { idx, coupon -> "sa_offer_${coupon.id}_$idx" }) { _, coupon ->
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -410,7 +411,7 @@ fun SuperAdminReportsTab(viewModel: ParlourViewModel) {
         item {
             Text("Recent Audit Log (${auditLogs.size})", fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
-        items(auditLogs.take(20), key = { it.id }) { log ->
+        itemsIndexed(auditLogs.take(20), key = { idx, log -> "sa_log_${log.id}_$idx" }) { _, log ->
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = Color.White,

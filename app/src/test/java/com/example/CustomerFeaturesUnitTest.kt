@@ -1199,6 +1199,260 @@ class CustomerFeaturesUnitTest {
             actorRole = "Admin"
         )
     }
+
+    @Test
+    fun testDataPersistsAcrossProfileSwitchesLiveEmailAndDirectGoogleReviewFormat() = kotlinx.coroutines.test.runTest {
+        val repo = com.example.data.repository.ParlourRepository.getInstance()
+        val memoryStore = com.example.data.persistence.InMemoryParlourStore()
+        val storage = com.example.data.persistence.LocalParlourStorage(memoryStore)
+        repo.attachStorage(storage)
+
+        // 1. Customer registers once with Name + Phone + Email -> email stays permanently connected
+        val customer = repo.completeFirstTimeCustomerName(
+            phone = "9876501234",
+            fullName = "Ananya Verma",
+            email = "ananya.verma@gmail.com"
+        )
+        assertEquals("ananya.verma@gmail.com", customer.email)
+        assertTrue(!repo.cloudUserEmail.value.isNullOrBlank())
+
+        // 2. Customer creates a booking
+        val service = repo.services.value.first()
+        val staff = repo.staffList.value.first()
+        val bookingRes = repo.createMultiServiceBooking(
+            customerId = customer.id,
+            services = listOf(service),
+            staffId = staff.id,
+            date = "2026-12-20",
+            timeSlot = "11:00 AM",
+            paymentMethod = com.example.domain.model.PaymentMethod.UPI,
+            notes = "Live persistence test"
+        )
+        assertTrue(bookingRes.isSuccess)
+        val createdBooking = bookingRes.getOrThrow()
+
+        // 3. Logout & switch across Staff -> Admin -> Super Admin -> Customer: booking & live email MUST survive!
+        val emailBeforeLogout = repo.cloudUserEmail.value
+        repo.logout()
+        assertEquals(emailBeforeLogout, repo.cloudUserEmail.value)
+        assertTrue(repo.bookings.value.any { it.id == createdBooking.id })
+        assertTrue(storage.loadBookings()?.any { it.id == createdBooking.id } == true)
+
+        // 4. Empty or partial cloud snapshot MUST NEVER wipe locally saved bookings or reviews!
+        val mergedEmptyCloud = repo.mergeBookings(
+            cloudBookings = emptyList(),
+            localBookings = repo.bookings.value
+        )
+        assertTrue(mergedEmptyCloud.any { it.id == createdBooking.id })
+
+        val sampleLocalReview = com.example.domain.model.BookingReview(
+            id = 8888L,
+            bookingId = createdBooking.id,
+            bookingRef = createdBooking.bookingRef,
+            customerName = "Ananya Verma",
+            serviceName = service.name,
+            staffName = staff.fullName,
+            rating = 5,
+            comment = "Amazing service!",
+            photoBase64 = "cGhvdG8=",
+            reviewSource = "App + Google Business"
+        )
+        val mergedReviews = repo.mergeReviews(
+            cloudReviews = emptyList(),
+            localReviews = listOf(sampleLocalReview)
+        )
+        assertEquals(1, mergedReviews.size)
+        assertEquals("cGhvdG8=", mergedReviews.first().photoBase64)
+
+        // 5. Direct Google Business review payload includes customer name, rating, service & comment
+        val formatted = com.example.notifications.ParlourNotificationHelper.formatGoogleBusinessReviewText(
+            customerName = "Ananya Verma",
+            rating = 5,
+            serviceName = "HD Bridal Makeup",
+            tags = listOf("Great Results"),
+            comment = "Loved the bridal glow!"
+        )
+        assertTrue(formatted.contains("Ananya Verma"))
+        assertTrue(formatted.contains("5★"))
+        assertTrue(formatted.contains("HD Bridal Makeup"))
+        assertTrue(formatted.contains("Loved the bridal glow!"))
+    }
+
+    @Test
+    fun testStaffTodayActiveCompletedReviewsHiddenPhoneAndWaxingServices() = kotlinx.coroutines.test.runTest {
+        val repo = com.example.data.repository.ParlourRepository.getInstance()
+
+        // 1. Waxing category is seeded for the circular home service medallion
+        assertTrue(repo.services.value.any { it.category.equals("Waxing", ignoreCase = true) })
+
+        // 2. Staff Today / Active / Completed / Reviews helpers
+        val today = "2026-12-05"
+        val tomorrow = "2026-12-06"
+        val bTodayConfirmed = com.example.domain.model.Booking(
+            id = 7001L,
+            bookingRef = "KB-7001",
+            customerId = 1L,
+            customerName = "Riya Sharma",
+            customerPhone = "9811111111",
+            serviceId = 102L,
+            serviceName = "Hair Cut & Style",
+            serviceDurationMinutes = 45,
+            staffId = 1L,
+            staffName = "Khushi Sharma",
+            date = today,
+            timeSlot = "11:00 AM",
+            status = com.example.domain.model.BookingStatus.CONFIRMED,
+            paymentMethod = com.example.domain.model.PaymentMethod.UPI,
+            paymentStatus = com.example.domain.model.PaymentStatus.PENDING,
+            amount = 499.0
+        )
+        val bTomorrowPending = bTodayConfirmed.copy(
+            id = 7002L,
+            bookingRef = "KB-7002",
+            customerName = "Neha Gupta",
+            date = tomorrow,
+            timeSlot = "02:00 PM",
+            status = com.example.domain.model.BookingStatus.PENDING
+        )
+        val bTodayCompleted = bTodayConfirmed.copy(
+            id = 7003L,
+            bookingRef = "KB-7003",
+            customerName = "Pooja Verma",
+            date = today,
+            timeSlot = "10:00 AM",
+            status = com.example.domain.model.BookingStatus.COMPLETED
+        )
+
+        val staffBookings = listOf(bTomorrowPending, bTodayCompleted, bTodayConfirmed)
+
+        val todayList = com.example.ui.screens.staff.filterStaffTodayBookings(staffBookings, today)
+        assertEquals(listOf(7001L), todayList.map { it.id })
+
+        val activeUpcomingList = com.example.ui.screens.staff.filterStaffActiveUpcomingBookings(staffBookings)
+        assertEquals(listOf(7001L, 7002L), activeUpcomingList.map { it.id })
+
+        val completedList = com.example.ui.screens.staff.filterStaffCompletedBookings(staffBookings)
+        assertEquals(listOf(7003L), completedList.map { it.id })
+
+        // 3. Customer phone number hidden once booking is COMPLETED or CANCELLED
+        assertFalse(com.example.ui.screens.staff.shouldHideCustomerPhoneForStaff(com.example.domain.model.BookingStatus.PENDING))
+        assertFalse(com.example.ui.screens.staff.shouldHideCustomerPhoneForStaff(com.example.domain.model.BookingStatus.CONFIRMED))
+        assertFalse(com.example.ui.screens.staff.shouldHideCustomerPhoneForStaff(com.example.domain.model.BookingStatus.IN_PROGRESS))
+        assertTrue(com.example.ui.screens.staff.shouldHideCustomerPhoneForStaff(com.example.domain.model.BookingStatus.COMPLETED))
+        assertTrue(com.example.ui.screens.staff.shouldHideCustomerPhoneForStaff(com.example.domain.model.BookingStatus.CANCELLED))
+
+        // 4. Staff Reviews tab filters reviews for this staff member by staffName or bookingId
+        val reviewForKhushi = com.example.domain.model.BookingReview(
+            id = 9101L,
+            bookingId = 7003L,
+            bookingRef = "KB-7003",
+            customerName = "Pooja Verma",
+            serviceName = "Hair Cut & Style",
+            staffName = "Khushi Sharma",
+            rating = 5,
+            comment = "Super neat work!"
+        )
+        val reviewForOtherStaff = reviewForKhushi.copy(
+            id = 9102L,
+            bookingId = 9999L,
+            staffName = "Another Artist"
+        )
+        val khushiReviews = com.example.ui.screens.staff.filterStaffReviews(
+            allReviews = listOf(reviewForOtherStaff, reviewForKhushi),
+            staffBookings = staffBookings,
+            staffFullName = "Khushi Sharma"
+        )
+        assertEquals(listOf(9101L), khushiReviews.map { it.id })
+    }
+
+    @Test
+    fun testAdminAndSuperAdminDailyDeskTabsAndNextDayCompletedRollover() = kotlinx.coroutines.test.runTest {
+        val today = "2026-12-05"
+        val yesterday = "2026-12-04"
+        val tomorrow = "2026-12-06"
+
+        // 1. "All" tab is removed; exact 4 tabs exist for Admin & Super Admin
+        assertEquals(
+            listOf("Today", "Today Completed", "Pending", "Completed"),
+            com.example.ui.screens.salon.ADMIN_DESK_BOOKING_FILTERS
+        )
+        assertFalse(com.example.ui.screens.salon.ADMIN_DESK_BOOKING_FILTERS.contains("All"))
+
+        val bTodayPending = com.example.domain.model.Booking(
+            id = 8101L,
+            bookingRef = "KB-8101",
+            customerId = 1L,
+            customerName = "Ritu",
+            customerPhone = "9811111111",
+            serviceId = 102L,
+            serviceName = "Facial",
+            serviceDurationMinutes = 45,
+            staffId = 1L,
+            staffName = "Khushi",
+            date = today,
+            timeSlot = "11:00 AM",
+            status = com.example.domain.model.BookingStatus.CONFIRMED,
+            paymentMethod = com.example.domain.model.PaymentMethod.UPI,
+            paymentStatus = com.example.domain.model.PaymentStatus.PENDING,
+            amount = 999.0
+        )
+        val bTomorrowPending = bTodayPending.copy(
+            id = 8102L,
+            bookingRef = "KB-8102",
+            date = tomorrow,
+            status = com.example.domain.model.BookingStatus.PENDING
+        )
+        val bCompletedToday = bTodayPending.copy(
+            id = 8103L,
+            bookingRef = "KB-8103",
+            date = today,
+            status = com.example.domain.model.BookingStatus.COMPLETED,
+            completedDate = today
+        )
+        val bCompletedYesterday = bTodayPending.copy(
+            id = 8104L,
+            bookingRef = "KB-8104",
+            date = yesterday,
+            status = com.example.domain.model.BookingStatus.COMPLETED,
+            completedDate = yesterday
+        )
+
+        val allBookings = listOf(bTodayPending, bTomorrowPending, bCompletedToday, bCompletedYesterday)
+
+        // 2. Today -> today's active bookings only
+        assertEquals(
+            listOf(8101L),
+            com.example.ui.screens.salon.filterAdminDeskBookings(allBookings, "Today", today).map { it.id }
+        )
+
+        // 3. Today Completed -> today's completed bookings only
+        assertEquals(
+            listOf(8103L),
+            com.example.ui.screens.salon.filterAdminDeskBookings(allBookings, "Today Completed", today).map { it.id }
+        )
+
+        // 4. Pending -> all pending/confirmed/in-progress bookings
+        assertEquals(
+            listOf(8101L, 8102L),
+            com.example.ui.screens.salon.filterAdminDeskBookings(allBookings, "Pending", today).map { it.id }
+        )
+
+        // 5. Completed -> all completed bookings EXCEPT today's completed bookings
+        assertEquals(
+            listOf(8104L),
+            com.example.ui.screens.salon.filterAdminDeskBookings(allBookings, "Completed", today).map { it.id }
+        )
+
+        // 6. Next day (tomorrow): yesterday's "Today Completed" (8103) automatically moves into "Completed"!
+        assertEquals(
+            emptyList<Long>(),
+            com.example.ui.screens.salon.filterAdminDeskBookings(allBookings, "Today Completed", tomorrow).map { it.id }
+        )
+        assertEquals(
+            listOf(8103L, 8104L),
+            com.example.ui.screens.salon.filterAdminDeskBookings(allBookings, "Completed", tomorrow).map { it.id }
+        )
+    }
 }
 
 private fun OfferCoupon.discountPercentageOrDefault(): Int = discountPercent

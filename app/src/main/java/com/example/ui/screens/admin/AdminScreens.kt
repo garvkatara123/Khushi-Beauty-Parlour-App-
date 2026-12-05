@@ -22,13 +22,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
@@ -87,6 +88,7 @@ import com.example.domain.model.StaffRequestStatus
 import com.example.domain.model.UserRole
 import com.example.ui.components.CloudSyncBanner
 import com.example.ui.components.LuxurySalonBackground
+import com.example.ui.components.RoleProfileDialog
 import com.example.ui.screens.customer.NotificationBellButton
 import com.example.ui.screens.customer.RoleNotificationsDialog
 import com.example.ui.screens.salon.DailyOperationsDeskContent
@@ -119,9 +121,12 @@ fun AdminDashboardScreen(
     modifier: Modifier = Modifier
 ) {
     val allNotifications by viewModel.notifications.collectAsState()
+    val parlourSettings by viewModel.parlourSettings.collectAsState()
+    val cloudEmail by viewModel.cloudUserEmail.collectAsState()
     var activeTab by remember { mutableStateOf(SuperAdminTab.DAILY) }
     var showWalkInDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
+    var showProfileDialog by remember { mutableStateOf(false) }
     val superAdminUnreadCount = remember(allNotifications) {
         viewModel.getNotificationsForRole(UserRole.ADMIN).count { !it.isRead }
     }
@@ -186,15 +191,17 @@ fun AdminDashboardScreen(
                             modifier = Modifier.testTag("super_admin_notifications_button")
                         )
                         IconButton(
-                            onClick = {
-                                viewModel.logout()
-                                onLogout()
-                            },
+                            onClick = { showProfileDialog = true },
                             modifier = Modifier
                                 .size(48.dp)
-                                .testTag("super_admin_logout_button")
+                                .testTag("super_admin_profile_button")
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Logout", tint = Color.White)
+                            Icon(
+                                imageVector = Icons.Default.AccountCircle,
+                                contentDescription = "Super Admin Profile",
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
                         }
                     }
                 }
@@ -259,7 +266,9 @@ fun AdminDashboardScreen(
                     )
                     SuperAdminTab.GALLERY -> BusinessGalleryManagementTab(
                         viewModel = viewModel,
-                        actorRole = "Super Admin"
+                        actorRole = "Super Admin",
+                        showBusinessAboutSection = true,
+                        showGoogleBusinessCard = false
                     )
                     SuperAdminTab.SERVICES -> ManageServicesAndPricingTab(
                         viewModel = viewModel,
@@ -290,6 +299,25 @@ fun AdminDashboardScreen(
             viewModel = viewModel,
             role = UserRole.ADMIN,
             onDismiss = { showNotificationsDialog = false }
+        )
+    }
+
+    if (showProfileDialog) {
+        RoleProfileDialog(
+            viewModel = viewModel,
+            role = UserRole.ADMIN,
+            displayName = "Super Admin",
+            phoneNumber = parlourSettings.whatsappNumber,
+            emailAddress = cloudEmail.orEmpty()
+                .ifBlank { parlourSettings.googleBusinessEmail }
+                .ifBlank { parlourSettings.adminEmails.firstOrNull().orEmpty() },
+            subtitle = parlourSettings.parlourName,
+            logoutTestTag = "super_admin_logout_button",
+            onDismiss = { showProfileDialog = false },
+            onLogout = {
+                viewModel.logout()
+                onLogout()
+            }
         )
     }
 }
@@ -351,7 +379,7 @@ fun ManageServicesAndPricingTab(
             }
         }
 
-        items(services, key = { it.id }) { service ->
+        itemsIndexed(services, key = { idx, service -> "adm_svc_${service.id}_$idx" }) { _, service ->
             val assignedNames = remember(service.eligibleStaffIds, staffList) {
                 staffList.filter { it.id in service.eligibleStaffIds }.map { it.fullName }
             }
@@ -554,7 +582,7 @@ private fun ServiceEditorDialog(
                         color = Color(0xFF1E1A1D)
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(staffList, key = { it.id }) { staff ->
+                        itemsIndexed(staffList, key = { idx, staff -> "dlg_staff_${staff.id}_$idx" }) { _, staff ->
                             val isSelected = staff.id in selectedStaffIds
                             FilterChip(
                                 selected = isSelected,
@@ -703,7 +731,7 @@ fun ManageStaffAndServicesTab(
             }
         }
 
-        items(staffList, key = { it.id }) { staff ->
+        itemsIndexed(staffList, key = { idx, staff -> "adm_staff_${staff.id}_$idx" }) { _, staff ->
             val assignedServices = remember(services, staff.id) {
                 services.filter { staff.id in it.eligibleStaffIds }
             }

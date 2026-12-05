@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -397,7 +398,7 @@ fun ServiceCatalogueScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(bottom = 4.dp)
             ) {
-                items(activeOffers, key = { it.id }) { offer ->
+                itemsIndexed(activeOffers, key = { idx, offer -> "cat_offer_${offer.id}_$idx" }) { _, offer ->
                     val isApplied = appliedPromoCode.equals(offer.code, ignoreCase = true)
                     FilterChip(
                         selected = isApplied,
@@ -536,7 +537,7 @@ fun ServiceCatalogueScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(displayedServices, key = { it.id }) { service ->
+                itemsIndexed(displayedServices, key = { idx, service -> "cat_svc_${service.id}_$idx" }) { _, service ->
                     val isAdded = selectedServices.any { it.id == service.id }
                     ServiceCard(
                         service = service,

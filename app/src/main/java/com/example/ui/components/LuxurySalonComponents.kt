@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalFlorist
 import androidx.compose.material.icons.filled.SelfImprovement
 import androidx.compose.material.icons.filled.Spa
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -515,13 +516,14 @@ fun SlideToBookBar(
 }
 
 /**
- * 3. Home Page 2-Row × 4-Column Circular Glossy Services Grid (matching reference image).
+ * 3. Home Page 2-Row × 4-Column Circular Photo Service Medallions (matching reference image):
+ * Circular real salon photo + rose-gold rim + overlapping mini icon badge + blush-cream pill label.
  */
 private data class CircularServiceTile(
     val label: String,
     val categoryKey: String?,
-    val icon: ImageVector,
-    val accentColor: Color
+    val imageRes: Int,
+    val icon: ImageVector
 )
 
 @Composable
@@ -531,88 +533,148 @@ fun HomeCircularServicesGrid(
 ) {
     val row1 = remember {
         listOf(
-            CircularServiceTile("Hair Care", "Hair Care", Icons.Default.ContentCut, HotPinkAccent),
-            CircularServiceTile("Makeup", "Makeup", Icons.Default.Brush, HotPinkAccent),
-            CircularServiceTile("Mehndi", "Mehndi", Icons.Default.LocalFlorist, Color(0xFFD81B60)),
-            CircularServiceTile("Nails", "Nails", Icons.Default.AutoAwesome, HotPinkAccent)
+            CircularServiceTile("Hair Care", "Hair Care", R.drawable.img_cat_haircare, Icons.Default.ContentCut),
+            CircularServiceTile("Make-up", "Makeup", R.drawable.img_product_makeup, Icons.Default.Brush),
+            CircularServiceTile("Facial", "Facial", R.drawable.img_cat_facial, Icons.Default.Spa),
+            CircularServiceTile("Nails", "Nails", R.drawable.img_cat_nails, Icons.Default.AutoAwesome)
         )
     }
     val row2 = remember {
         listOf(
-            CircularServiceTile("Skin Care", "Skin Care", Icons.Default.FaceRetouchingNatural, HotPinkAccent),
-            CircularServiceTile("Facial", "Facial", Icons.Default.Spa, HotPinkAccent),
-            CircularServiceTile("Spa", "Spa", Icons.Default.SelfImprovement, Color(0xFFD81B60)),
-            CircularServiceTile("More", null, Icons.Default.GridView, Color(0xFF880E4F))
+            CircularServiceTile("Skin Care", "Skin Care", R.drawable.img_product_skincare, Icons.Default.FaceRetouchingNatural),
+            CircularServiceTile("Waxing", "Waxing", R.drawable.img_cat_waxing, Icons.Default.WaterDrop),
+            CircularServiceTile("Mehndi", "Mehndi", R.drawable.bridal_look_4, Icons.Default.LocalFlorist),
+            CircularServiceTile("More", null, R.drawable.img_cat_spa_more, Icons.Default.GridView)
         )
     }
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier.fillMaxWidth()
     ) {
         listOf(row1, row2).forEach { rowItems ->
             Row(
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 rowItems.forEach { item ->
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    val tagKey = item.label.lowercase().replace("-", "").replace(" ", "_")
+                    Box(
+                        contentAlignment = Alignment.TopCenter,
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable { onCategorySelected(item.categoryKey) }
-                            .padding(vertical = 4.dp)
-                            .testTag("home_circle_${item.label.lowercase().replace(" ", "_")}")
+                            .padding(vertical = 2.dp)
+                            .testTag("home_circle_$tagKey")
                     ) {
-                        // Glossy 3D Pink-Pearl Circular Orb with Rose Gold Rim
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            // Circular Photo Medallion with crisp white + rose-pink border ring
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(76.dp)
+                                    .shadow(
+                                        elevation = 6.dp,
+                                        shape = CircleShape,
+                                        ambientColor = Color(0xFF9C275B).copy(alpha = 0.28f),
+                                        spotColor = Color(0xFF9C275B).copy(alpha = 0.28f)
+                                    )
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                                    .border(
+                                        width = 2.dp,
+                                        brush = Brush.linearGradient(
+                                            listOf(Color(0xFFC2185B), Color(0xFFF48FB1), RoseGoldBorder)
+                                        ),
+                                        shape = CircleShape
+                                    )
+                                    .padding(2.5.dp)
+                                    .clip(CircleShape)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = item.imageRes),
+                                    contentDescription = item.label,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
+                            // Soft Blush-Cream Pill Label tucked right under the overlapping mini icon
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp, start = 1.dp, end = 1.dp)
+                                    .shadow(
+                                        elevation = 3.dp,
+                                        shape = RoundedCornerShape(50),
+                                        ambientColor = Color(0xFFD88AA5).copy(alpha = 0.32f),
+                                        spotColor = Color(0xFFD88AA5).copy(alpha = 0.32f)
+                                    )
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color(0xFFFFFBFC),
+                                                Color(0xFFFFE5EE)
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        brush = Brush.linearGradient(
+                                            listOf(Color.White, Color(0xFFF3B3C8))
+                                        ),
+                                        shape = RoundedCornerShape(50)
+                                    )
+                                    .padding(top = 12.dp, bottom = 6.dp, start = 4.dp, end = 4.dp)
+                            ) {
+                                Text(
+                                    text = item.label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF4A182B),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        // Overlapping Circular Mini Icon Badge straddling the photo & label pill
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(66.dp)
+                                .padding(top = 60.dp)
+                                .size(28.dp)
                                 .shadow(
-                                    elevation = 7.dp,
+                                    elevation = 4.dp,
                                     shape = CircleShape,
-                                    ambientColor = HotPinkAccent.copy(alpha = 0.25f),
-                                    spotColor = HotPinkAccent.copy(alpha = 0.28f)
+                                    ambientColor = Color(0xFF880E4F).copy(alpha = 0.25f)
                                 )
                                 .clip(CircleShape)
                                 .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            Color.White,
-                                            Color(0xFFFFEAF2),
-                                            Color(0xFFFFC2DA)
-                                        ),
-                                        center = Offset(22f, 22f),
-                                        radius = 120f
+                                    Brush.verticalGradient(
+                                        listOf(Color.White, Color(0xFFFFE3EC))
                                     )
                                 )
                                 .border(
-                                    width = 1.6.dp,
-                                    brush = Brush.linearGradient(
-                                        listOf(Color.White, RoseGoldBorder, Color(0xFFFF9EC0))
-                                    ),
+                                    width = 1.1.dp,
+                                    color = Color(0xFFF5B6CA),
                                     shape = CircleShape
                                 )
                         ) {
                             Icon(
                                 imageVector = item.icon,
-                                contentDescription = item.label,
-                                tint = item.accentColor,
-                                modifier = Modifier.size(30.dp)
+                                contentDescription = null,
+                                tint = Color(0xFF7B113A),
+                                modifier = Modifier.size(15.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.height(7.dp))
-                        Text(
-                            text = item.label,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF2B1E25),
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }

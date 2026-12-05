@@ -24,15 +24,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
@@ -72,11 +73,15 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,6 +107,7 @@ import com.example.domain.model.StaffMember
 import com.example.domain.model.UserRole
 import com.example.ui.components.CloudSyncBanner
 import com.example.ui.components.LuxurySalonBackground
+import com.example.ui.components.RoleProfileDialog
 import com.example.ui.screens.admin.BusinessGalleryManagementTab
 import com.example.ui.screens.admin.ManageServicesAndPricingTab
 import com.example.ui.screens.admin.ManageStaffAndServicesTab
@@ -137,9 +143,11 @@ fun SalonOwnerPortalScreen(
 ) {
     val parlourSettings by viewModel.parlourSettings.collectAsState()
     val allNotifications by viewModel.notifications.collectAsState()
+    val cloudEmail by viewModel.cloudUserEmail.collectAsState()
     var activeTab by remember { mutableStateOf(AdminPortalTab.DAILY) }
     var showWalkInDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
+    var showProfileDialog by remember { mutableStateOf(false) }
     val actorName = parlourSettings.simpleAdminName.ifBlank { "Admin" }
     val adminUnreadCount = remember(allNotifications) {
         viewModel.getNotificationsForRole(UserRole.SALON_OWNER).count { !it.isRead }
@@ -190,18 +198,16 @@ fun SalonOwnerPortalScreen(
                             modifier = Modifier.testTag("admin_notifications_button")
                         )
                         IconButton(
-                            onClick = {
-                                viewModel.logout()
-                                onLogout()
-                            },
+                            onClick = { showProfileDialog = true },
                             modifier = Modifier
                                 .size(48.dp)
-                                .testTag("simple_admin_logout_button")
+                                .testTag("admin_profile_button")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                                contentDescription = "Logout",
-                                tint = Color.White
+                                imageVector = Icons.Default.AccountCircle,
+                                contentDescription = "Admin Profile",
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
                             )
                         }
                     }
@@ -311,7 +317,9 @@ fun SalonOwnerPortalScreen(
                     )
                     AdminPortalTab.GALLERY -> BusinessGalleryManagementTab(
                         viewModel = viewModel,
-                        actorRole = actorName
+                        actorRole = actorName,
+                        showBusinessAboutSection = false,
+                        showGoogleBusinessCard = false
                     )
                     AdminPortalTab.SERVICES -> ManageServicesAndPricingTab(
                         viewModel = viewModel,
@@ -341,6 +349,72 @@ fun SalonOwnerPortalScreen(
             onDismiss = { showNotificationsDialog = false }
         )
     }
+
+    if (showProfileDialog) {
+        RoleProfileDialog(
+            viewModel = viewModel,
+            role = UserRole.SALON_OWNER,
+            displayName = actorName,
+            phoneNumber = parlourSettings.whatsappNumber,
+            emailAddress = cloudEmail.orEmpty()
+                .ifBlank { parlourSettings.googleBusinessEmail }
+                .ifBlank { parlourSettings.adminEmails.firstOrNull().orEmpty() },
+            subtitle = parlourSettings.parlourName,
+            logoutTestTag = "simple_admin_logout_button",
+            onDismiss = { showProfileDialog = false },
+            onLogout = {
+                viewModel.logout()
+                onLogout()
+            }
+        )
+    }
+}
+
+internal val ADMIN_DESK_BOOKING_FILTERS = listOf("Today", "Today Completed", "Pending", "Completed")
+
+internal fun effectiveBookingCompletedDate(booking: Booking): String {
+    return booking.completedDate.trim().ifBlank { booking.date.trim() }
+}
+
+/**
+ * Shared booking filter logic for BOTH Admin and Super Admin Daily Desk:
+ * - "Today": Today's active bookings (PENDING, CONFIRMED, IN_PROGRESS)
+ * - "Today Completed": Bookings completed today (automatically moves to "Completed" the next day)
+ * - "Pending": All active/upcoming pending bookings (PENDING, CONFIRMED, IN_PROGRESS)
+ * - "Completed": All completed bookings EXCEPT today's completed bookings
+ */
+internal fun filterAdminDeskBookings(
+    bookings: List<Booking>,
+    filter: String,
+    todayStr: String
+): List<Booking> {
+    return when (filter) {
+        "Today" -> bookings.filter {
+            it.date.trim() == todayStr &&
+                (it.status == BookingStatus.PENDING ||
+                    it.status == BookingStatus.CONFIRMED ||
+                    it.status == BookingStatus.IN_PROGRESS)
+        }
+        "Today Completed" -> bookings.filter {
+            it.status == BookingStatus.COMPLETED &&
+                effectiveBookingCompletedDate(it) == todayStr
+        }
+        "Pending" -> bookings.filter {
+            it.status == BookingStatus.PENDING ||
+                it.status == BookingStatus.CONFIRMED ||
+                it.status == BookingStatus.IN_PROGRESS
+        }
+        "Completed" -> bookings.filter {
+            it.status == BookingStatus.COMPLETED &&
+                effectiveBookingCompletedDate(it) != todayStr
+        }
+        else -> bookings.filter {
+            it.date.trim() == todayStr &&
+                (it.status == BookingStatus.PENDING ||
+                    it.status == BookingStatus.CONFIRMED ||
+                    it.status == BookingStatus.IN_PROGRESS)
+        }
+    }
 }
 
 /**
@@ -359,19 +433,38 @@ fun DailyOperationsDeskContent(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val bookings by viewModel.bookings.collectAsState()
     val staffList by viewModel.staffList.collectAsState()
     val customers by viewModel.customers.collectAsState()
     val savedCustomerCount = remember(customers) { customers.count { it.accountStatus != "GUEST" } }
 
-    val todayStr = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
+    // Keep todayStr live so the next calendar day automatically rolls Today Completed -> Completed
+    var todayStr by remember { mutableStateOf(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val refreshed = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                if (refreshed != todayStr) {
+                    todayStr = refreshed
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     var deskSubTab by remember { mutableStateOf("Bookings") } // Bookings | Kamai
-    var bookingFilter by remember { mutableStateOf("Today") } // Today | All | Pending | Completed
+    var bookingFilter by remember { mutableStateOf("Today") } // Today | Today Completed | Pending | Completed
 
     val activeBookings = remember(bookings) { bookings.filter { it.status != BookingStatus.CANCELLED } }
-    val todayBookings = remember(bookings, todayStr) { bookings.filter { it.date == todayStr } }
-    val todayPaidBookings = remember(todayBookings) {
-        todayBookings.filter { it.paymentStatus == PaymentStatus.PAID && it.status != BookingStatus.CANCELLED }
+    val todayPaidBookings = remember(bookings, todayStr) {
+        bookings.filter { booking ->
+            booking.paymentStatus == PaymentStatus.PAID &&
+                booking.status != BookingStatus.CANCELLED &&
+                (booking.date.trim() == todayStr ||
+                    (booking.status == BookingStatus.COMPLETED && effectiveBookingCompletedDate(booking) == todayStr))
+        }
     }
     val aajKiKamai = remember(todayPaidBookings) { todayPaidBookings.sumOf { it.amount } }
     val aajCash = remember(todayPaidBookings) {
@@ -385,12 +478,26 @@ fun DailyOperationsDeskContent(
     }
     val pendingPaymentTotal = remember(pendingPaymentBookings) { pendingPaymentBookings.sumOf { it.amount } }
 
-    val filteredBookings = remember(bookings, bookingFilter, todayStr) {
+    val todayActiveList = remember(bookings, todayStr) {
+        filterAdminDeskBookings(bookings, "Today", todayStr)
+    }
+    val todayCompletedList = remember(bookings, todayStr) {
+        filterAdminDeskBookings(bookings, "Today Completed", todayStr)
+    }
+    val pendingList = remember(bookings, todayStr) {
+        filterAdminDeskBookings(bookings, "Pending", todayStr)
+    }
+    val pastCompletedList = remember(bookings, todayStr) {
+        filterAdminDeskBookings(bookings, "Completed", todayStr)
+    }
+
+    val filteredBookings = remember(bookingFilter, todayActiveList, todayCompletedList, pendingList, pastCompletedList) {
         when (bookingFilter) {
-            "Today" -> bookings.filter { it.date == todayStr }
-            "Pending" -> bookings.filter { it.status == BookingStatus.PENDING || it.status == BookingStatus.CONFIRMED || it.status == BookingStatus.IN_PROGRESS }
-            "Completed" -> bookings.filter { it.status == BookingStatus.COMPLETED }
-            else -> bookings
+            "Today" -> todayActiveList
+            "Today Completed" -> todayCompletedList
+            "Pending" -> pendingList
+            "Completed" -> pastCompletedList
+            else -> todayActiveList
         }
     }
 
@@ -571,19 +678,34 @@ fun DailyOperationsDeskContent(
         }
 
         if (deskSubTab == "Bookings") {
-            // Filter Pills
+            // Filter Pills: Today | Today Completed | Pending | Completed (All removed)
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf("Today", "All", "Pending", "Completed")) { filter ->
+                    items(ADMIN_DESK_BOOKING_FILTERS) { filter ->
+                        val count = when (filter) {
+                            "Today" -> todayActiveList.size
+                            "Today Completed" -> todayCompletedList.size
+                            "Pending" -> pendingList.size
+                            "Completed" -> pastCompletedList.size
+                            else -> 0
+                        }
+                        val tag = "desk_filter_${filter.lowercase().replace(" ", "_")}"
                         FilterChip(
                             selected = bookingFilter == filter,
                             onClick = { bookingFilter = filter },
-                            label = { Text(filter, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                            label = {
+                                Text(
+                                    text = "$filter ($count)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = RoseContainer,
                                 selectedLabelColor = RosePrimary,
                                 containerColor = Color.White
-                            )
+                            ),
+                            modifier = Modifier.testTag(tag)
                         )
                     }
                 }
@@ -609,7 +731,7 @@ fun DailyOperationsDeskContent(
                     }
                 }
             } else {
-                items(filteredBookings, key = { it.id }) { booking ->
+                itemsIndexed(filteredBookings, key = { idx, booking -> "desk_${booking.id}_$idx" }) { _, booking ->
                     DeskBookingCard(
                         booking = booking,
                         staffList = staffList.filter { it.isApproved },
@@ -673,7 +795,7 @@ fun DailyOperationsDeskContent(
                     }
                 }
             } else {
-                items(pendingPaymentBookings, key = { "pay_${it.id}" }) { booking ->
+                itemsIndexed(pendingPaymentBookings, key = { idx, booking -> "pay_${booking.id}_$idx" }) { _, booking ->
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -749,7 +871,7 @@ fun DailyOperationsDeskContent(
                     Text("No paid entries recorded today yet.", fontSize = 13.sp, color = Color(0xFF7A6D72))
                 }
             } else {
-                items(todayPaidBookings, key = { "paid_${it.id}" }) { booking ->
+                itemsIndexed(todayPaidBookings, key = { idx, booking -> "paid_${booking.id}_$idx" }) { _, booking ->
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = Color.White,

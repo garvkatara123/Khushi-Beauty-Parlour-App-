@@ -357,7 +357,7 @@ fun TotalCustomersDirectoryTab(
         )
     } else {
         Surface(
-            color = Color.White,
+            color = Color.Transparent,
             modifier = modifier
                 .fillMaxSize()
                 .testTag("total_customers_directory_tab")
@@ -379,18 +379,19 @@ fun TotalCustomersDirectoryTab(
                                 text = "Customers",
                                 fontSize = 24.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1A1A1A)
+                                color = Color(0xFF1E1A1D)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFFF3F4F6)
+                                color = SoftPinkCreamCard,
+                                border = BorderStroke(1.dp, RoseGoldBorder)
                             ) {
                                 Text(
                                     text = "${displayedRows.size}",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF555555),
+                                    color = RosePrimary,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -411,33 +412,33 @@ fun TotalCustomersDirectoryTab(
                                 selectedContainerColor = RosePrimary,
                                 selectedLabelColor = Color.White,
                                 selectedLeadingIconColor = Color.White,
-                                containerColor = Color(0xFFF5F6F8)
+                                containerColor = SoftPinkCreamCard
                             ),
                             modifier = Modifier.testTag("customers_filter_toggle")
                         )
                     }
                 }
 
-                // Clean Pill Search Bar (matching reference screenshot 1)
+                // Clean Pill Search Bar matching the luxury blush theme
                 item {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search", fontSize = 15.sp, color = Color(0xFF757575)) },
+                        placeholder = { Text("Search", fontSize = 15.sp, color = Color(0xFF7A6D72)) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.Search,
                                 contentDescription = "Search Customers",
-                                tint = Color(0xFF5F6368)
+                                tint = RosePrimary
                             )
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color(0xFFF3F4F6),
-                            unfocusedContainerColor = Color(0xFFF3F4F6),
-                            focusedBorderColor = Color(0xFFDADCE0),
-                            unfocusedBorderColor = Color.Transparent
+                            focusedContainerColor = Color.White,
+                            unfocusedContainerColor = SoftPinkCreamCard,
+                            focusedBorderColor = RosePrimary,
+                            unfocusedBorderColor = RoseGoldBorder
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -451,8 +452,8 @@ fun TotalCustomersDirectoryTab(
                     AnimatedVisibility(visible = showFilters) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFFFAF8F9),
-                            border = BorderStroke(1.dp, Color(0xFFECE6E8)),
+                            color = SoftPinkCreamCard,
+                            border = BorderStroke(1.dp, RoseGoldBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 4.dp)
@@ -664,44 +665,52 @@ private fun CustomerContactListRow(
         avatarStyleForCustomer(row.customer.id, row.customer.fullName)
     }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = SoftPinkCreamCard.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, RoseGoldBorder.copy(alpha = 0.7f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 2.dp)
             .testTag("customer_list_row_${row.customer.id}")
     ) {
-        CustomerInitialsAvatar(
-            initials = initials,
-            bgColor = avatarColorPair.first,
-            textColor = avatarColorPair.second,
-            size = 46.dp,
-            fontSize = 16.sp
-        )
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = row.customer.fullName,
-                fontSize = 16.5.sp,
-                fontWeight = FontWeight.Normal,
-                color = Color(0xFF1F1F1F),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp, horizontal = 12.dp)
+        ) {
+            CustomerInitialsAvatar(
+                initials = initials,
+                bgColor = avatarColorPair.first,
+                textColor = avatarColorPair.second,
+                size = 46.dp,
+                fontSize = 16.sp
             )
-            Text(
-                text = buildString {
-                    append("Connected since ${row.joinDate}")
-                    if (row.totalPaidAmount > 0) {
-                        append("  •  ₹${row.totalPaidAmount.toInt()}")
-                    }
-                },
-                fontSize = 12.sp,
-                color = Color(0xFF7A7A7A),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = row.customer.fullName,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF1E1A1D),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = buildString {
+                        append("Connected since ${row.joinDate}")
+                        if (row.totalPaidAmount > 0) {
+                            append("  •  ₹${row.totalPaidAmount.toInt()}")
+                        }
+                    },
+                    fontSize = 12.sp,
+                    color = Color(0xFF7A6D72),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

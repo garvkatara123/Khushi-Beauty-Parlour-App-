@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -207,7 +208,7 @@ fun CustomerBookingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(displayed, key = { it.id }) { booking ->
+                itemsIndexed(displayed, key = { idx, booking -> "cust_bk_${booking.id}_$idx" }) { _, booking ->
                     val review = reviews.firstOrNull { it.bookingId == booking.id }
                     CustomerBookingListCard(
                         booking = booking,

@@ -180,6 +180,8 @@ fun GalleryPhotoImage(
 fun BusinessGalleryManagementTab(
     viewModel: ParlourViewModel,
     actorRole: String = "Admin",
+    showBusinessAboutSection: Boolean = false,
+    showGoogleBusinessCard: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -221,9 +223,10 @@ fun BusinessGalleryManagementTab(
             .fillMaxSize()
             .testTag("business_gallery_management_tab")
     ) {
-        // 1. Business Profile About Editor
-        item {
-            Card(
+        // 1. Business Profile About Editor (hidden in Admin's Business Gallery as requested)
+        if (showBusinessAboutSection) {
+            item {
+                Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 border = BorderStroke(1.2.dp, RoseGoldBorder),
@@ -288,14 +291,17 @@ fun BusinessGalleryManagementTab(
                     }
                 }
             }
+            }
         }
 
-        // 1b. Google Business Profile, Fixed Parlour Map Directions & Review Integration
-        item {
-            GoogleBusinessProfileIntegrationCard(
-                viewModel = viewModel,
-                actorRole = actorRole
-            )
+        // 1b. Google Business Profile, Fixed Parlour Map Directions & Review Integration (shown only if enabled)
+        if (showGoogleBusinessCard) {
+            item {
+                GoogleBusinessProfileIntegrationCard(
+                    viewModel = viewModel,
+                    actorRole = actorRole
+                )
+            }
         }
 
         // 2. Upload Past Client Work Photo Card

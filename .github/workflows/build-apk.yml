@@ -1,19 +1,27 @@
-name: Build & Publish Android APK
+name: Build & Release Android APK
 
 on:
   push:
     branches:
-      - main
-      - master
+      - '**'
+    tags-ignore:
+      - 'v*'
+      - 'latest'
   workflow_dispatch:
+
+concurrency:
+  group: android-apk-release-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
-  build-apk:
-    name: Build Khushi Beauty Parlour APK
+  build-and-release-apk:
+    name: Build & Publish Khushi Beauty Parlour APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -25,15 +33,28 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Accept Android SDK licenses
+      - name: Accept Android SDK licenses & install SDK 36.1
         run: |
           set +o pipefail
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           echo "Android SDK root: ${SDK_ROOT}"
+          SDKMANAGER=""
           if [ -n "$SDK_ROOT" ] && [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           elif [ -n "$SDK_ROOT" ] && [ -x "$SDK_ROOT/tools/bin/sdkmanager" ]; then
-            yes | "$SDK_ROOT/tools/bin/sdkmanager" --licenses >/dev/null || true
+            SDKMANAGER="$SDK_ROOT/tools/bin/sdkmanager"
+          fi
+
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" --install "cmdline-tools;latest" || true
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" --install "platform-tools" || true
+            "$SDKMANAGER" --install "build-tools;36.0.0" || true
+            "$SDKMANAGER" --install "platforms;android-36" || true
+            "$SDKMANAGER" --install "platforms;android-36.1" || true
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
           fi
 
       - name: Prepare signing keystore and environment files
@@ -45,7 +66,7 @@ jobs:
             base64 -d debug.keystore.base64 > debug.keystore
             echo "Restored project debug.keystore from debug.keystore.base64"
           elif [ ! -f debug.keystore ]; then
-            echo "debug.keystore.base64 not found in repo; generating fallback CI debug.keystore..."
+            echo "Generating CI debug.keystore..."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -60,7 +81,7 @@ jobs:
           if [ -f app/google-services.json ]; then
             echo "Found app/google-services.json"
           else
-            echo "::warning::app/google-services.json was not found in the repository."
+            echo "::warning::app/google-services.json was not found in repository (passthrough enabled)."
           fi
 
       - name: Set up Gradle 9.3.1
@@ -79,6 +100,7 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
             --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk KhushiBeautyParlour.apk
+          test -s KhushiBeautyParlour.apk
           ls -lh KhushiBeautyParlour.apk
 
       - name: Upload APK to Actions Artifacts
@@ -88,37 +110,40 @@ jobs:
           path: KhushiBeautyParlour.apk
           retention-days: 90
 
-      - name: Publish APK to GitHub Releases (latest)
+      - name: Publish APK to GitHub Releases
         id: publish_release
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if ! gh release view latest >/dev/null 2>&1; then
-            gh release create latest KhushiBeautyParlour.apk \
-              --target "${GITHUB_SHA}" \
-              --title "Khushi Beauty Parlour (Latest Android APK)" \
-              --notes "Tap **KhushiBeautyParlour.apk** below to download and install Khushi Beauty Parlour on your Android phone."
-          else
-            gh release upload latest KhushiBeautyParlour.apk --clobber
-          fi
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Khushi Beauty Parlour APK (v1.0.${{ github.run_number }})
+          body: |
+            ## Khushi Beauty Parlour — Android App APK
 
-      - name: Add APK Download Links to Summary
+            Tap the direct link below (or **KhushiBeautyParlour.apk** in **Assets**) to download and install on Android:
+
+            ### Direct APK Download Link (Always Latest)
+            https://github.com/${{ github.repository }}/releases/latest/download/KhushiBeautyParlour.apk
+
+            - **Build:** `v1.0.${{ github.run_number }}`
+            - **Commit:** `${{ github.sha }}`
+          files: KhushiBeautyParlour.apk
+          make_latest: true
+          overwrite_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Write APK Download Links to Workflow Summary
         run: |
           {
-            echo "## Khushi Beauty Parlour APK Ready!"
+            echo "## Khushi Beauty Parlour APK Ready for Download!"
             echo ""
-            if [ "${{ steps.publish_release.outcome }}" = "success" ]; then
-              echo "### Option 1: Direct Download Link (Share with Customers)"
-              echo "https://github.com/${{ github.repository }}/releases/download/latest/KhushiBeautyParlour.apk"
-              echo ""
-              echo "### Option 2: GitHub Releases Page"
-              echo "https://github.com/${{ github.repository }}/releases/tag/latest"
-              echo ""
-            else
-              echo "> GitHub Releases publish was skipped due to repository permissions, **but your APK is ready right below under Artifacts!**"
-              echo ""
-            fi
-            echo "### Download from Artifacts"
-            echo "Scroll down to **Artifacts** on this Summary page and click **\`KhushiBeautyParlour-APK\`**."
+            echo "### Permanent Direct APK Download Link"
+            echo "https://github.com/${{ github.repository }}/releases/latest/download/KhushiBeautyParlour.apk"
+            echo ""
+            echo "### This Release Page"
+            echo "https://github.com/${{ github.repository }}/releases/tag/v1.0.${{ github.run_number }}"
+            echo ""
+            echo "### Backup Download (Actions Artifact)"
+            echo "Download **\`KhushiBeautyParlour-APK\`** from the Artifacts section below."
           } >> "$GITHUB_STEP_SUMMARY"

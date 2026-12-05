@@ -53,11 +53,16 @@ fun AutoNotificationPermissionPopup(
 ) {
     val context = LocalContext.current
     var showDialog by remember { mutableStateOf(false) }
+    var dismissedThisSession by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        viewModel.markNotificationPromptCompleted()
+        if (granted) {
+            viewModel.markNotificationPromptCompleted()
+        } else {
+            dismissedThisSession = true
+        }
         showDialog = false
         ParlourNotificationHelper.ensureChannel(context)
         Toast.makeText(
@@ -68,9 +73,12 @@ fun AutoNotificationPermissionPopup(
         ).show()
     }
 
-    LaunchedEffect(activeTriggerKey) {
-        val alreadyPrompted = viewModel.isNotificationPromptCompleted()
-        if (!alreadyPrompted) {
+    LaunchedEffect(activeTriggerKey, dismissedThisSession) {
+        if (dismissedThisSession) return@LaunchedEffect
+        val alreadyAllowed = viewModel.isNotificationPromptCompleted()
+        val needsRuntimePermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !ParlourNotificationHelper.hasNotificationPermission(context)
+        if (!alreadyAllowed || needsRuntimePermission) {
             showDialog = true
         }
     }
@@ -78,7 +86,7 @@ fun AutoNotificationPermissionPopup(
     if (showDialog) {
         AlertDialog(
             onDismissRequest = {
-                viewModel.markNotificationPromptCompleted()
+                dismissedThisSession = true
                 showDialog = false
             },
             containerColor = Color.White,
@@ -100,7 +108,7 @@ fun AutoNotificationPermissionPopup(
             },
             title = {
                 Text(
-                    text = "Enable Notifications & Reminders",
+                    text = "Allow Notifications & Reminders",
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 18.sp,
                     color = Color(0xFF23191E)
@@ -152,7 +160,7 @@ fun AutoNotificationPermissionPopup(
             dismissButton = {
                 TextButton(
                     onClick = {
-                        viewModel.markNotificationPromptCompleted()
+                        dismissedThisSession = true
                         showDialog = false
                     },
                     modifier = Modifier.testTag("notif_popup_later_button")

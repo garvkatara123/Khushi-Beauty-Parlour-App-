@@ -6,6 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -322,6 +324,57 @@ object ParlourNotificationHelper {
             context.startActivity(intent)
             true
         }.getOrDefault(false)
+    }
+
+    fun formatGoogleBusinessReviewText(
+        customerName: String,
+        rating: Int,
+        serviceName: String,
+        tags: List<String>,
+        comment: String
+    ): String {
+        val cleanName = customerName.trim().ifBlank { "Customer" }
+        val cleanService = serviceName.trim().ifBlank { "Parlour Service" }
+        val cleanRating = rating.coerceIn(1, 5)
+        val cleanComment = comment.trim()
+        val cleanTags = tags.map { it.trim() }.filter { it.isNotBlank() }
+        val feedbackBody = when {
+            cleanComment.isNotBlank() && cleanTags.isNotEmpty() -> "$cleanComment (${cleanTags.joinToString(", ")})"
+            cleanComment.isNotBlank() -> cleanComment
+            cleanTags.isNotEmpty() -> cleanTags.joinToString(", ")
+            else -> "Great experience at Khushi Beauty Parlour!"
+        }
+        return "$cleanName (${cleanRating}★ • $cleanService): $feedbackBody"
+    }
+
+    /**
+     * Automatically forwards a submitted customer review directly to the configured Google Business
+     * review link with zero extra permissions or confirmation dialogs, pre-copying the customer's
+     * name and review text so it can be pasted in 1 tap.
+     */
+    fun forwardReviewDirectlyToGoogleBusiness(
+        context: Context,
+        reviewUrl: String,
+        customerName: String,
+        rating: Int,
+        serviceName: String,
+        tags: List<String>,
+        comment: String
+    ): Boolean {
+        val targetUrl = reviewUrl.trim()
+        if (targetUrl.isBlank()) return false
+        val formattedReview = formatGoogleBusinessReviewText(
+            customerName = customerName,
+            rating = rating,
+            serviceName = serviceName,
+            tags = tags,
+            comment = comment
+        )
+        runCatching {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("Google Business Review", formattedReview))
+        }
+        return openExternalUrl(context, targetUrl)
     }
 
     fun formatShortTimestamp(now: Date = Date()): String {

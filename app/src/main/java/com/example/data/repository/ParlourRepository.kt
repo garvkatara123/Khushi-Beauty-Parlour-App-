@@ -282,7 +282,7 @@ class ParlourRepository private constructor() {
             syncSalonFromSettings(savedSettings)
         } ?: storage.saveSettings(_parlourSettings.value)
         storage.loadConnectedCloudEmail()?.takeIf { it.isNotBlank() }?.let { savedCloudEmail ->
-            if (_cloudUserEmail.value.isNullOrBlank()) {
+            if (firestoreDataSource == null || _cloudUserEmail.value.isNullOrBlank()) {
                 _cloudUserEmail.value = savedCloudEmail
             }
         }
@@ -479,6 +479,38 @@ class ParlourRepository private constructor() {
             isTrending = true,
             inclusions = listOf("Full hand elbow-length Bharma", "Custom couple portrait & initials", "100% pure Sojat bridal henna", "Free touch-up cone"),
             imageRes = R.drawable.bridal_look_5
+        ),
+        ServiceItem(
+            id = 114L,
+            name = "Rica White Chocolate Full Waxing",
+            category = "Waxing",
+            description = "Gentle Italian Rica white chocolate wax for full arms, full legs & underarms leaving skin silky smooth with zero redness.",
+            durationMinutes = 45,
+            price = 799.0,
+            originalPrice = 1099.0,
+            rating = 4.9f,
+            reviewsCount = 63,
+            eligibleStaffIds = listOf(1L, 2L),
+            isPopular = false,
+            isTrending = true,
+            inclusions = listOf("Full arms & full legs Rica wax", "Underarms gentle wax", "Soothing aloe after-wax gel"),
+            imageRes = R.drawable.img_cat_waxing
+        ),
+        ServiceItem(
+            id = 115L,
+            name = "Golden Honey Smooth Waxing",
+            category = "Waxing",
+            description = "Classic warm golden honey wax treatment for arms & legs with tan-removal finish and moisturizing post-wax massage.",
+            durationMinutes = 35,
+            price = 449.0,
+            originalPrice = 599.0,
+            rating = 4.7f,
+            reviewsCount = 48,
+            eligibleStaffIds = listOf(1L, 2L, 3L),
+            isPopular = false,
+            isTrending = false,
+            inclusions = listOf("Full arms & half legs honey wax", "Pre-wax cleansing lotion", "Cooling rose gel"),
+            imageRes = R.drawable.img_cat_waxing
         )
     )
 
@@ -593,6 +625,71 @@ class ParlourRepository private constructor() {
             .distinct()
     }
 
+    /**
+     * Non-destructive merge: keeps every cloud booking AND preserves any locally persisted bookings
+     * not yet returned in a role-scoped cloud snapshot so data NEVER vanishes when switching profiles.
+     */
+    internal fun mergeBookings(cloudBookings: List<Booking>, localBookings: List<Booking>): List<Booking> {
+        if (cloudBookings.isEmpty()) return localBookings
+        val mergedByKey = LinkedHashMap<String, Booking>()
+        cloudBookings.forEach { booking ->
+            val key = if (booking.id > 0L) "id:${booking.id}" else "ref:${booking.bookingRef}"
+            mergedByKey[key] = booking
+        }
+        localBookings.forEach { local ->
+            val key = if (local.id > 0L) "id:${local.id}" else "ref:${local.bookingRef}"
+            val existing = mergedByKey[key]
+            if (existing == null) {
+                mergedByKey[key] = local
+            } else {
+                var resolved = existing
+                if (resolved.notes.isBlank() && local.notes.isNotBlank()) {
+                    resolved = resolved.copy(notes = local.notes)
+                }
+                if (resolved.completedDate.isBlank() && local.completedDate.isNotBlank()) {
+                    resolved = resolved.copy(completedDate = local.completedDate)
+                }
+                mergedByKey[key] = resolved
+            }
+        }
+        return mergedByKey.values.sortedByDescending { it.id }
+    }
+
+    /**
+     * Non-destructive merge for customer reviews so local reviews and attached photos are never lost.
+     */
+    internal fun mergeReviews(
+        cloudReviews: List<com.example.domain.model.BookingReview>,
+        localReviews: List<com.example.domain.model.BookingReview>
+    ): List<com.example.domain.model.BookingReview> {
+        if (cloudReviews.isEmpty()) return localReviews
+        val mergedByKey = LinkedHashMap<String, com.example.domain.model.BookingReview>()
+        cloudReviews.forEach { rev ->
+            val key = if (rev.bookingId > 0L) "booking:${rev.bookingId}" else "id:${rev.id}"
+            mergedByKey[key] = rev
+        }
+        localReviews.forEach { local ->
+            val key = if (local.bookingId > 0L) "booking:${local.bookingId}" else "id:${local.id}"
+            val existing = mergedByKey[key]
+            if (existing == null) {
+                mergedByKey[key] = local
+            } else if (existing.photoBase64.isBlank() && local.photoBase64.isNotBlank()) {
+                mergedByKey[key] = existing.copy(photoBase64 = local.photoBase64)
+            }
+        }
+        return mergedByKey.values.sortedByDescending { it.id }
+    }
+
+    private fun mergeAuditLogs(cloudLogs: List<AuditLogEntry>, localLogs: List<AuditLogEntry>): List<AuditLogEntry> {
+        if (cloudLogs.isEmpty()) return localLogs
+        return (cloudLogs + localLogs).distinctBy { it.id }.sortedByDescending { it.id }.take(200)
+    }
+
+    private fun mergeOrders(cloudOrders: List<ShopOrder>, localOrders: List<ShopOrder>): List<ShopOrder> {
+        if (cloudOrders.isEmpty()) return localOrders
+        return (cloudOrders + localOrders).distinctBy { it.id }.sortedByDescending { it.id }
+    }
+
     private fun restartRoleScopedFirestoreListeners() {
         roleScopedSyncScope?.cancel()
         val ds = firestoreDataSource ?: return
@@ -609,7 +706,8 @@ class ParlourRepository private constructor() {
                     _firestoreSyncError.value = "Bookings sync error: ${extractFriendlyError(error)}"
                 }
                 .collect { liveBookings ->
-                    _bookings.value = liveBookings
+                    val merged = mergeBookings(cloudBookings = liveBookings, localBookings = _bookings.value)
+                    _bookings.value = merged
                     _isFirestoreSyncActive.value = true
                     persistBookings()
                 }
@@ -622,8 +720,9 @@ class ParlourRepository private constructor() {
                     if (error is CancellationException) throw error
                 }
                 .collect { liveReviews ->
-                    _reviews.value = liveReviews
-                    localStorage?.saveReviews(liveReviews)
+                    val merged = mergeReviews(cloudReviews = liveReviews, localReviews = _reviews.value)
+                    _reviews.value = merged
+                    localStorage?.saveReviews(merged)
                 }
         }
 
@@ -749,6 +848,26 @@ class ParlourRepository private constructor() {
                 _currentCustomer.value?.takeIf { it.accountStatus != "GUEST" } ?: persistedLocal
             }
             dataSource.upsertCustomerProfile(mergedForCloud, _parlourSettings.value.adminEmails)
+
+            // Sync any locally created bookings that are not yet pushed to cloud
+            val localUserBookings = _bookings.value.filter { it.id > 505L }
+            localUserBookings.forEach { localBooking ->
+                val staffEmail = _staffList.value.firstOrNull { it.id == localBooking.staffId }?.email.orEmpty()
+                val syncAudit = buildAuditEntry(
+                    actionType = "BOOKING_SYNCED",
+                    actorRole = localBooking.customerName,
+                    title = "Booking Synced (#${localBooking.bookingRef})",
+                    details = "${localBooking.serviceName} • ${localBooking.date} at ${localBooking.timeSlot}"
+                )
+                runCatching {
+                    dataSource.createBookingAndLogAudit(
+                        booking = localBooking,
+                        auditLog = syncAudit,
+                        staffEmail = staffEmail,
+                        authorizedEmails = collectAuthorizedOperatorEmails(staffEmail)
+                    )
+                }
+            }
         }
 
         // Real-time listener 1: services collection (Primary Key: SRV_<id>)
@@ -860,7 +979,7 @@ class ParlourRepository private constructor() {
                     _firestoreSyncError.value = "Audit log sync error: ${extractFriendlyError(error)}"
                 }
                 .collect { liveLogs ->
-                    _auditLogs.value = liveLogs
+                    _auditLogs.value = mergeAuditLogs(cloudLogs = liveLogs, localLogs = _auditLogs.value)
                     persistAuditLogs()
                 }
         }
@@ -888,7 +1007,7 @@ class ParlourRepository private constructor() {
                     _firestoreSyncError.value = "Orders sync error: ${extractFriendlyError(error)}"
                 }
                 .collect { liveOrders ->
-                    _orders.value = liveOrders
+                    _orders.value = mergeOrders(cloudOrders = liveOrders, localOrders = _orders.value)
                     persistOrders()
                 }
         }
@@ -1229,10 +1348,15 @@ class ParlourRepository private constructor() {
             )
         } else {
             val newId = (_customers.value.maxOfOrNull { it.id } ?: 100L) + 1L
+            val candidateCloudEmail = _cloudUserEmail.value?.trim().orEmpty()
+            val emailOwnedByOther = candidateCloudEmail.isNotBlank() && _customers.value.any { existing ->
+                existing.email.equals(candidateCloudEmail, ignoreCase = true) &&
+                    existing.phone.filter { it.isDigit() }.takeLast(10) != normalizedInput
+            }
             Customer(
                 id = newId,
                 fullName = name.trim().ifBlank { "Priya Guest" },
-                email = _cloudUserEmail.value.orEmpty(),
+                email = if (emailOwnedByOther) "" else candidateCloudEmail,
                 phone = if (trimmedInput.startsWith("+")) trimmedInput else "+91 $normalizedInput",
                 address = "",
                 gender = "Female",
@@ -1619,11 +1743,23 @@ class ParlourRepository private constructor() {
     }
 
     fun logout() {
-        stopFirestoreSync()
+        // Persist all user data before switching roles so booked records NEVER disappear
+        persistBookings()
+        localStorage?.saveCustomers(_customers.value)
+        localStorage?.saveReviews(_reviews.value)
+        persistOffers()
+        persistGalleryPhotos()
+        persistSettings()
+        persistAuditLogs()
+        persistOrders()
+        // Keep the live Firebase Google email connection & listeners active across profile switches
         localStorage?.saveActiveCustomerPhone(null)
         localStorage?.saveActiveCustomerProfile(null)
         loginAsGuest()
         _currentStaff.value = null
+        if (firestoreDataSource != null) {
+            restartRoleScopedFirestoreListeners()
+        }
     }
 
     // --- Slot Calculation & Availability Logic (15-min intervals from 10:00 AM to 8:00 PM) ---
@@ -1806,22 +1942,27 @@ class ParlourRepository private constructor() {
 
         val ds = firestoreDataSource
         val savedBooking = if (ds != null) {
-            val cloudResult = ds.createBookingAndLogAudit(
-                booking = booking,
-                auditLog = auditEntry,
-                staffEmail = staff.email,
-                authorizedEmails = collectAuthorizedOperatorEmails(staff.email)
-            )
-            if (cloudResult.isFailure) {
-                val err = cloudResult.exceptionOrNull() ?: Exception("Failed to save booking to cloud")
-                _firestoreSyncError.value = extractFriendlyError(err)
-                return Result.failure(err)
+            val cloudResult = runCatching {
+                ds.createBookingAndLogAudit(
+                    booking = booking,
+                    auditLog = auditEntry,
+                    staffEmail = staff.email,
+                    authorizedEmails = collectAuthorizedOperatorEmails(staff.email)
+                )
+            }.getOrElse { Result.failure(it) }
+            val syncedBooking = if (cloudResult.isSuccess) {
+                cloudResult.getOrDefault(booking)
+            } else {
+                val err = cloudResult.exceptionOrNull()
+                if (err != null) {
+                    _firestoreSyncError.value = "Saved locally • Cloud sync pending: ${extractFriendlyError(err)}"
+                }
+                booking
             }
-            val syncedBooking = cloudResult.getOrDefault(booking)
             if (_bookings.value.none { it.id == syncedBooking.id }) {
                 _bookings.value = listOf(syncedBooking) + _bookings.value
-                persistBookings()
             }
+            persistBookings()
             prependAuditEntryLocally(auditEntry)
             syncedBooking
         } else {
@@ -1920,13 +2061,15 @@ class ParlourRepository private constructor() {
     fun updateBookingStatus(bookingId: Long, newStatus: BookingStatus) {
         var targetRef = ""
         var targetService = ""
+        val todayCompletedKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         _bookings.value = _bookings.value.map {
             if (it.id == bookingId) {
                 targetRef = it.bookingRef
                 targetService = it.serviceName
                 it.copy(
                     status = newStatus,
-                    paymentStatus = if (newStatus == BookingStatus.COMPLETED) PaymentStatus.PAID else it.paymentStatus
+                    paymentStatus = if (newStatus == BookingStatus.COMPLETED) PaymentStatus.PAID else it.paymentStatus,
+                    completedDate = if (newStatus == BookingStatus.COMPLETED) todayCompletedKey else ""
                 )
             } else it
         }
@@ -4158,9 +4301,16 @@ class ParlourRepository private constructor() {
                 cust.accountStatus != "GUEST"
         } ?: return null
 
+        val cloudEmailFallback = _cloudUserEmail.value?.trim().orEmpty().takeIf { cand ->
+            isValidCustomerEmail(cand) && _customers.value.none { other ->
+                other.id != matched.id &&
+                    other.email.equals(cand, ignoreCase = true) &&
+                    other.phone.filter { it.isDigit() }.takeLast(10).let { it.length == 10 && it != digits10 }
+            }
+        }.orEmpty()
         val active = upsertCustomerLocally(
             matched.copy(
-                email = matched.email.takeIf { isValidCustomerEmail(it) } ?: _cloudUserEmail.value.orEmpty(),
+                email = matched.email.takeIf { isValidCustomerEmail(it) } ?: cloudEmailFallback,
                 address = sanitizeCustomerAddress(matched.address),
                 accountStatus = "ACTIVE"
             ),
@@ -4178,15 +4328,28 @@ class ParlourRepository private constructor() {
     ): Customer {
         val digits10 = phone.filter { it.isDigit() }.takeLast(10)
         val cleanName = fullName.trim().ifBlank { "Customer" }
-        val cleanEmail = email.trim().takeIf { isValidCustomerEmail(it) }
-            ?: _currentCustomer.value?.email?.takeIf { isValidCustomerEmail(it) }
-            ?: _cloudUserEmail.value?.takeIf { isValidCustomerEmail(it) }
+        val isEmailSafeForPhone: (String) -> Boolean = { candidate ->
+            isValidCustomerEmail(candidate) && _customers.value.none { other ->
+                val otherDigits = other.phone.filter { it.isDigit() }.takeLast(10)
+                other.email.equals(candidate, ignoreCase = true) &&
+                    digits10.length == 10 &&
+                    otherDigits.length == 10 &&
+                    otherDigits != digits10
+            }
+        }
+        val explicitEmail = email.trim().takeIf { isValidCustomerEmail(it) }
+        val cleanEmail = explicitEmail
+            ?: _currentCustomer.value?.email?.trim()?.takeIf { isEmailSafeForPhone(it) }
+            ?: _cloudUserEmail.value?.trim()?.takeIf { isEmailSafeForPhone(it) }
             ?: email.trim()
         val formattedPhone = if (digits10.length == 10) "+91 $digits10" else phone.trim()
         val existing = _customers.value.firstOrNull { cust ->
-            (digits10.length == 10 && cust.phone.filter { ch -> ch.isDigit() }.takeLast(10) == digits10) ||
-                (isValidCustomerEmail(cleanEmail) && cust.email.equals(cleanEmail, ignoreCase = true))
-        }
+            digits10.length == 10 && cust.phone.filter { ch -> ch.isDigit() }.takeLast(10) == digits10
+        } ?: if (!explicitEmail.isNullOrBlank()) {
+            _customers.value.firstOrNull { cust ->
+                cust.email.equals(explicitEmail, ignoreCase = true)
+            }
+        } else null
         val candidate = if (existing != null) {
             existing.copy(
                 fullName = cleanName,
@@ -4210,6 +4373,11 @@ class ParlourRepository private constructor() {
             )
         }
         val activeCustomer = upsertCustomerLocally(candidate, setAsActive = true)
+        if (isValidCustomerEmail(cleanEmail) && _cloudUserEmail.value.isNullOrBlank()) {
+            val normalizedEmail = cleanEmail.trim().lowercase(Locale.US)
+            _cloudUserEmail.value = normalizedEmail
+            localStorage?.saveConnectedCloudEmail(normalizedEmail)
+        }
         _currentRole.value = UserRole.CUSTOMER
         restartRoleScopedFirestoreListeners()
         val ds = firestoreDataSource
@@ -4256,6 +4424,8 @@ class ParlourRepository private constructor() {
         val cleanRating = rating.coerceIn(1, 5)
         val nextId = maxOf((_reviews.value.maxOfOrNull { it.id } ?: 900L) + 1L, System.currentTimeMillis() % 100000L + 900L)
         val createdLabel = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
+        val hasGoogleReviewLink = _parlourSettings.value.googleReviewUrl.isNotBlank() ||
+            _parlourSettings.value.googleBusinessProfileUrl.isNotBlank()
         val review = com.example.domain.model.BookingReview(
             id = nextId,
             bookingId = booking.id,
@@ -4268,7 +4438,7 @@ class ParlourRepository private constructor() {
             comment = comment.trim(),
             createdAt = createdLabel,
             photoBase64 = photoBase64.trim(),
-            reviewSource = "App Review"
+            reviewSource = if (hasGoogleReviewLink) "App + Google Business" else "App Review"
         )
         _reviews.value = listOf(review) + _reviews.value.filterNot { it.bookingId == bookingId }
         localStorage?.saveReviews(_reviews.value)

@@ -1475,7 +1475,6 @@ fun ReviewBookingScreen(
     var selectedTags by remember { mutableStateOf(setOf("Great Results")) }
     var commentInput by remember { mutableStateOf("") }
     var optionalPhotoBase64 by remember { mutableStateOf("") }
-    var showGoogleReviewPromptDialog by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -1750,16 +1749,33 @@ fun ReviewBookingScreen(
                                 photoBase64 = optionalPhotoBase64
                             )
                             res.fold(
-                                onSuccess = {
-                                    Toast.makeText(context, "Thank you for your review!", Toast.LENGTH_SHORT).show()
+                                onSuccess = { submittedReview ->
                                     val googleTarget = parlourSettings.googleReviewUrl.ifBlank {
                                         parlourSettings.googleBusinessProfileUrl
                                     }
-                                    if (parlourSettings.enableGoogleReviewPrompt && googleTarget.isNotBlank()) {
-                                        showGoogleReviewPromptDialog = true
+                                    if (googleTarget.isNotBlank()) {
+                                        val launched = ParlourNotificationHelper.forwardReviewDirectlyToGoogleBusiness(
+                                            context = context,
+                                            reviewUrl = googleTarget,
+                                            customerName = submittedReview.customerName,
+                                            rating = submittedReview.rating,
+                                            serviceName = submittedReview.serviceName,
+                                            tags = submittedReview.tags,
+                                            comment = submittedReview.comment
+                                        )
+                                        Toast.makeText(
+                                            context,
+                                            if (launched) {
+                                                "Review saved & forwarded to Google Business (name & review copied)!"
+                                            } else {
+                                                "Thank you for your review!"
+                                            },
+                                            Toast.LENGTH_LONG
+                                        ).show()
                                     } else {
-                                        onNavigateBack()
+                                        Toast.makeText(context, "Thank you for your review!", Toast.LENGTH_SHORT).show()
                                     }
+                                    onNavigateBack()
                                 },
                                 onFailure = { err ->
                                     errorMsg = err.message ?: "Could not submit review."
@@ -1781,51 +1797,5 @@ fun ReviewBookingScreen(
             }
         }
         }
-    }
-
-    if (showGoogleReviewPromptDialog) {
-        val googleUrl = parlourSettings.googleReviewUrl.ifBlank { parlourSettings.googleBusinessProfileUrl }
-        AlertDialog(
-            onDismissRequest = {
-                showGoogleReviewPromptDialog = false
-                onNavigateBack()
-            },
-            containerColor = Color.White,
-            title = {
-                Text("Thank You for Your Review! ★", fontWeight = FontWeight.Bold)
-            },
-            text = {
-                Text(
-                    "Would you also like to share your review on ${parlourSettings.parlourName}'s Google Business Profile?",
-                    fontSize = 13.5.sp,
-                    color = Color(0xFF4A3D42)
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        ParlourNotificationHelper.openExternalUrl(context, googleUrl)
-                        showGoogleReviewPromptDialog = false
-                        onNavigateBack()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8)),
-                    modifier = Modifier.testTag("post_google_review_button")
-                ) {
-                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Post on Google", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showGoogleReviewPromptDialog = false
-                        onNavigateBack()
-                    }
-                ) {
-                    Text("Done")
-                }
-            }
-        )
     }
 }
