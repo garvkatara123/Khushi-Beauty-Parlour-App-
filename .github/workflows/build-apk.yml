@@ -60,15 +60,18 @@ jobs:
           fi
 
           if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
-            if tr -d ' \t\r\n' < debug.keystore.base64 | base64 -d > debug.keystore && [ -s debug.keystore ]; then
-              echo "Restored project debug.keystore from debug.keystore.base64"
+            if tr -d ' \t\r\n' < debug.keystore.base64 | base64 -d > debug.keystore && \
+               keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+              echo "Restored verified project debug.keystore from debug.keystore.base64"
             else
+              echo "::error::Failed to decode debug.keystore.base64! Refusing to generate a mismatched random key."
               rm -f debug.keystore
+              exit 1
             fi
           fi
 
           if [ ! -f debug.keystore ]; then
-            echo "Generating CI debug.keystore..."
+            echo "::warning::debug.keystore.base64 not found in repo; generating fallback CI debug.keystore."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -79,6 +82,9 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+
+          echo "Signing certificate fingerprint:"
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
 
           if [ -f app/google-services.json ]; then
             echo "Found app/google-services.json"
@@ -95,7 +101,12 @@ jobs:
         env:
           GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
         run: |
+          APP_VERSION_CODE=$((GITHUB_RUN_NUMBER + 10))
+          APP_VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          echo "Building KhushiBeautyParlour APK versionCode=${APP_VERSION_CODE} versionName=${APP_VERSION_NAME}"
           gradle :app:assembleDebug \
+            -PappVersionCode="${APP_VERSION_CODE}" \
+            -PappVersionName="${APP_VERSION_NAME}" \
             --no-daemon \
             --no-configuration-cache \
             --max-workers=2 \
