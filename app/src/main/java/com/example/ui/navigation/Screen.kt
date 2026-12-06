@@ -11,6 +11,7 @@ sealed class Screen(val route: String) {
     data object ServiceCatalogue : Screen("service_catalogue")   // [5. Service List + Cart]
     data object BookingSlot : Screen("booking_slot")             // [6. Date + Slot]
     data object BookingSummary : Screen("booking_summary")       // [7. Booking Summary]
+    data object UpiPayment : Screen("upi_payment")               // [7b. UPI QR / UPI ID + 10-Min Timer]
     data object BookingConfirmation : Screen("booking_confirmation") // [8. Success Page]
     data object CustomerBookings : Screen("customer_bookings")   // My Bookings
     data object BookingDetail : Screen("booking_detail")         // [9. Booking Detail]

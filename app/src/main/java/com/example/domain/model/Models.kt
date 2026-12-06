@@ -335,7 +335,9 @@ data class ParlourSettings(
     val googleBusinessProfileUrl: String = "",
     val googleReviewUrl: String = "",
     val enableGoogleReviewPrompt: Boolean = true,
-    val isGoogleBusinessLinked: Boolean = false
+    val isGoogleBusinessLinked: Boolean = false,
+    val parlourUpiId: String = "khushibeautyparlour@upi",
+    val appDownloadUrl: String = ""
 )
 
 data class GalleryPhoto(
@@ -463,6 +465,8 @@ data class ParsedBookingNotes(
     val offerCodeAndTitle: String = "",
     val discountAmount: Int = 0,
     val originalAmount: Int = 0,
+    val upiTransactionRef: String = "",
+    val payerUpiId: String = "",
     val customerNotes: String = ""
 ) {
     val hasOfferDiscount: Boolean
@@ -476,6 +480,8 @@ fun parseBookingNotesMetadata(notes: String): ParsedBookingNotes {
     var offerCodeAndTitle = ""
     var discountAmount = 0
     var originalAmount = 0
+    var upiTransactionRef = ""
+    var payerUpiId = ""
     val extraNotes = mutableListOf<String>()
 
     val parts = notes.split(" | ", " • ").map { it.trim() }.filter { it.isNotBlank() }
@@ -495,6 +501,12 @@ fun parseBookingNotesMetadata(notes: String): ParsedBookingNotes {
             }
             part.startsWith("Original:", ignoreCase = true) -> {
                 originalAmount = part.substringAfter(":").filter { it.isDigit() }.toIntOrNull() ?: originalAmount
+            }
+            part.startsWith("UPI Ref:", ignoreCase = true) -> {
+                upiTransactionRef = part.substringAfter(":").trim()
+            }
+            part.startsWith("Payer UPI:", ignoreCase = true) -> {
+                payerUpiId = part.substringAfter(":").trim()
             }
             part.startsWith("Promo ", ignoreCase = true) && part.contains("applied", ignoreCase = true) -> {
                 val code = part.removePrefix("Promo ").substringBefore(" applied").trim()
@@ -516,6 +528,8 @@ fun parseBookingNotesMetadata(notes: String): ParsedBookingNotes {
         offerCodeAndTitle = offerCodeAndTitle,
         discountAmount = discountAmount,
         originalAmount = originalAmount,
+        upiTransactionRef = upiTransactionRef,
+        payerUpiId = payerUpiId,
         customerNotes = extraNotes.joinToString(" • ")
     )
 }

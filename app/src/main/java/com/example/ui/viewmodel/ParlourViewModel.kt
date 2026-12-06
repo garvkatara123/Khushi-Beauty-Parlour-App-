@@ -23,6 +23,11 @@ import com.example.domain.model.StaffRegistrationRequest
 import com.example.domain.model.StaffUserAccount
 import com.example.domain.model.TimeSlot
 import com.example.domain.model.UserRole
+import com.example.payments.UPI_PAYMENT_WINDOW_MILLIS
+import com.example.payments.UpiIntentOutcome
+import com.example.payments.UpiPaymentHelper
+import com.example.payments.UpiPaymentSession
+import com.example.payments.UpiSessionStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -106,6 +111,10 @@ class ParlourViewModel(
     // Selected Booking ID for [9. Booking Detail] and [11. Review]
     private val _selectedBookingId = MutableStateFlow<Long?>(null)
     val selectedBookingId: StateFlow<Long?> = _selectedBookingId.asStateFlow()
+
+    // Active 10-minute UPI Payment Session (QR Code / Customer UPI ID)
+    private val _upiPaymentSession = MutableStateFlow<UpiPaymentSession?>(null)
+    val upiPaymentSession: StateFlow<UpiPaymentSession?> = _upiPaymentSession.asStateFlow()
 
     // AI Generation Loading State (unused legacy property retained only for test compatibility)
     private val _isGeneratingAi = MutableStateFlow(false)
@@ -442,8 +451,237 @@ class ParlourViewModel(
         }
     }
 
+    fun startUpiPaymentSession(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val servicesToBook = _selectedServices.value.ifEmpty {
+            listOfNotNull(_activeService.value)
+        }
+        val slot = _selectedSlot.value
+        if (servicesToBook.isEmpty() || slot.isNullOrBlank()) {
+            _bookingUiState.value = BookingUiState.Error("Please select at least one service and an available time slot.")
+            return false
+        }
+        val cleanMehndiAddress = repository.sanitizeCustomerAddress(_serviceAddress.value)
+        if (repository.containsMehndiService(servicesToBook) && cleanMehndiAddress.length < 8) {
+            _bookingUiState.value = BookingUiState.Error(
+                "Mehndi booking ke liye apna complete home/venue address daalna compulsory hai."
+            )
+            return false
+        }
+
+        val subtotal = servicesToBook.sumOf { it.price }
+        val discount = calculateDiscountAmount(subtotal)
+        val finalTotal = (subtotal - discount).coerceAtLeast(1.0)
+        val settings = parlourSettings.value
+        val parlourUpiId = UpiPaymentHelper.sanitizePayeeUpiId(settings.parlourUpiId)
+        val parlourName = settings.parlourName.ifBlank { "Khushi Beauty Parlour" }
+        val serviceSummary = servicesToBook.joinToString(", ") { it.name }
+        val sessionId = "KBP" + (nowMillis % 100000000L).toString().padStart(8, '0')
+        val upiUri = UpiPaymentHelper.buildUpiPaymentUri(
+            payeeUpiId = parlourUpiId,
+            payeeName = parlourName,
+            transactionRef = sessionId,
+            transactionNote = "Booking: $serviceSummary",
+            amount = finalTotal
+        )
+
+        _bookingUiState.value = BookingUiState.Idle
+        _upiPaymentSession.value = UpiPaymentSession(
+            sessionId = sessionId,
+            amount = finalTotal,
+            serviceSummary = serviceSummary,
+            date = _selectedDate.value,
+            timeSlot = slot,
+            parlourName = parlourName,
+            parlourUpiId = parlourUpiId,
+            upiUri = upiUri,
+            createdAtMillis = nowMillis,
+            expiresAtMillis = nowMillis + UPI_PAYMENT_WINDOW_MILLIS,
+            status = UpiSessionStatus.AWAITING_PAYMENT,
+            statusMessage = "10 minute ke andar QR scan karein ya apni UPI ID se payment complete karein."
+        )
+        return true
+    }
+
+    fun retryUpiPaymentSession(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        return startUpiPaymentSession(nowMillis = nowMillis)
+    }
+
+    fun updateUpiCustomerVpa(vpa: String) {
+        val current = _upiPaymentSession.value ?: return
+        if (current.status == UpiSessionStatus.AWAITING_PAYMENT || current.status == UpiSessionStatus.FAILED_PAYMENT) {
+            _upiPaymentSession.value = current.copy(customerUpiId = vpa.trim())
+        }
+    }
+
+    fun checkAndExpireUpiSessionIfTimedOut(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val current = _upiPaymentSession.value ?: return false
+        if (current.status == UpiSessionStatus.PAID_CONFIRMED || current.status == UpiSessionStatus.FAILED_EXPIRED) {
+            return current.status == UpiSessionStatus.FAILED_EXPIRED
+        }
+        if (current.isExpired(nowMillis)) {
+            val failMsg = "10 minute ke andar payment complete nahi hua, isliye payment fail ho gaya."
+            _upiPaymentSession.value = current.copy(
+                status = UpiSessionStatus.FAILED_EXPIRED,
+                statusMessage = failMsg
+            )
+            repository.recordFailedUpiPayment(
+                sessionId = current.sessionId,
+                serviceName = current.serviceSummary,
+                amount = current.amount,
+                reason = "10-minute UPI payment window expired"
+            )
+            return true
+        }
+        return false
+    }
+
+    fun handleUpiIntentResult(
+        rawResponse: String?,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        if (checkAndExpireUpiSessionIfTimedOut(nowMillis)) return
+        val current = _upiPaymentSession.value ?: return
+        if (current.status == UpiSessionStatus.PAID_CONFIRMED) return
+
+        when (val outcome = UpiPaymentHelper.parseUpiIntentResult(rawResponse)) {
+            is UpiIntentOutcome.Success -> {
+                completeUpiPaymentAndConfirmBooking(
+                    utrReference = outcome.approvalRef.ifBlank { outcome.txnId },
+                    payerUpiId = current.customerUpiId,
+                    nowMillis = nowMillis
+                )
+            }
+            is UpiIntentOutcome.Submitted -> {
+                _upiPaymentSession.value = current.copy(
+                    status = UpiSessionStatus.AWAITING_PAYMENT,
+                    utrReference = outcome.txnId,
+                    statusMessage = "UPI app ne payment SUBMITTED dikhaya hai. Bank confirm hote hi 12-digit UTR daalkar verify karein."
+                )
+            }
+            is UpiIntentOutcome.Failed -> {
+                _upiPaymentSession.value = current.copy(
+                    status = UpiSessionStatus.FAILED_PAYMENT,
+                    statusMessage = outcome.reason
+                )
+            }
+            UpiIntentOutcome.Cancelled -> {
+                _upiPaymentSession.value = current.copy(
+                    status = UpiSessionStatus.AWAITING_PAYMENT,
+                    statusMessage = "Payment complete nahi hua. Timer khatam hone se pehle dobara QR scan karein ya UPI app se pay karein."
+                )
+            }
+        }
+    }
+
+    fun confirmUpiPaymentWithUtr(
+        utrInput: String,
+        payerUpiId: String = "",
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        if (checkAndExpireUpiSessionIfTimedOut(nowMillis)) return
+        val current = _upiPaymentSession.value ?: return
+        if (current.status == UpiSessionStatus.PAID_CONFIRMED || current.status == UpiSessionStatus.PROCESSING) return
+
+        val cleanUtr = utrInput.trim()
+        if (!UpiPaymentHelper.isValidUtrReference(cleanUtr)) {
+            _upiPaymentSession.value = current.copy(
+                statusMessage = "Valid 12-digit UPI UTR / Reference Number daalein (letters/digits only)."
+            )
+            return
+        }
+        val cleanPayerVpa = payerUpiId.trim().ifBlank { current.customerUpiId }
+        if (cleanPayerVpa.isNotBlank() && !UpiPaymentHelper.isValidUpiId(cleanPayerVpa)) {
+            _upiPaymentSession.value = current.copy(
+                statusMessage = "Aapki UPI ID sahi format me honi chahiye (jaise name@okhdfcbank ya number@ybl)."
+            )
+            return
+        }
+        completeUpiPaymentAndConfirmBooking(
+            utrReference = cleanUtr,
+            payerUpiId = cleanPayerVpa,
+            nowMillis = nowMillis
+        )
+    }
+
+    private fun completeUpiPaymentAndConfirmBooking(
+        utrReference: String,
+        payerUpiId: String,
+        nowMillis: Long
+    ) {
+        if (checkAndExpireUpiSessionIfTimedOut(nowMillis)) return
+        val current = _upiPaymentSession.value ?: return
+        val servicesToBook = _selectedServices.value.ifEmpty {
+            listOfNotNull(_activeService.value)
+        }
+        val slot = _selectedSlot.value ?: current.timeSlot
+        val custId = currentCustomer.value?.id ?: 1L
+        val cleanMehndiAddress = repository.sanitizeCustomerAddress(_serviceAddress.value)
+        val subtotal = servicesToBook.sumOf { it.price }
+        val discount = calculateDiscountAmount(subtotal)
+
+        if (servicesToBook.isEmpty() || slot.isBlank()) {
+            _upiPaymentSession.value = current.copy(
+                status = UpiSessionStatus.FAILED_PAYMENT,
+                statusMessage = "Booking details missing. Please restart booking."
+            )
+            return
+        }
+
+        _upiPaymentSession.value = current.copy(
+            status = UpiSessionStatus.PROCESSING,
+            utrReference = utrReference,
+            customerUpiId = payerUpiId,
+            statusMessage = "Payment verified! Booking confirm ki ja rahi hai..."
+        )
+
+        viewModelScope.launch {
+            _bookingUiState.value = BookingUiState.Loading
+            val staffId = _selectedStaffId.value ?: (servicesToBook.first().eligibleStaffIds.firstOrNull() ?: 1L)
+            val result = repository.createMultiServiceBooking(
+                customerId = custId,
+                services = servicesToBook,
+                staffId = staffId,
+                date = current.date,
+                timeSlot = slot,
+                paymentMethod = PaymentMethod.UPI,
+                notes = _customerNotes.value,
+                promoCode = _appliedPromoCode.value,
+                discountAmount = discount,
+                serviceAddress = cleanMehndiAddress,
+                upiTransactionRef = utrReference,
+                payerUpiId = payerUpiId
+            )
+            result.fold(
+                onSuccess = { booking ->
+                    _upiPaymentSession.value = current.copy(
+                        status = UpiSessionStatus.PAID_CONFIRMED,
+                        utrReference = utrReference,
+                        customerUpiId = payerUpiId,
+                        statusMessage = "Payment Successful! Booking Confirmed.",
+                        confirmedBooking = booking
+                    )
+                    _bookingUiState.value = BookingUiState.Success(booking)
+                    refreshSlots()
+                },
+                onFailure = { err ->
+                    _upiPaymentSession.value = current.copy(
+                        status = UpiSessionStatus.FAILED_PAYMENT,
+                        statusMessage = err.message ?: "Booking confirm nahi ho saki. Dobara try karein."
+                    )
+                    _bookingUiState.value = BookingUiState.Error(err.message ?: "Booking failed.")
+                    refreshSlots()
+                }
+            )
+        }
+    }
+
+    fun clearUpiPaymentSession() {
+        _upiPaymentSession.value = null
+    }
+
     fun resetBookingState() {
         _bookingUiState.value = BookingUiState.Idle
+        _upiPaymentSession.value = null
         _selectedSlot.value = null
         _customerNotes.value = ""
         _serviceAddress.value = ""
@@ -604,14 +842,18 @@ class ParlourViewModel(
         businessHours: String,
         whatsappNumber: String,
         staffPin: String,
-        ownerPin: String
+        ownerPin: String,
+        parlourUpiId: String = ""
     ) = repository.updateParlourSettings(
         parlourName = parlourName,
         businessHours = businessHours,
         whatsappNumber = whatsappNumber,
         staffPin = staffPin,
-        ownerPin = ownerPin
+        ownerPin = ownerPin,
+        parlourUpiId = parlourUpiId
     )
+
+    fun updateAppDownloadUrl(url: String): Result<String> = repository.updateAppDownloadUrl(url)
 
     fun markNotificationAsRead(id: Long) = repository.markNotificationAsRead(id)
 

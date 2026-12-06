@@ -129,6 +129,7 @@ import java.util.Locale
 fun BookingSummaryScreen(
     viewModel: ParlourViewModel,
     onNavigateBack: () -> Unit,
+    onProceedToUpiPayment: () -> Unit = {},
     onBookingConfirmed: (Booking) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -520,7 +521,16 @@ fun BookingSummaryScreen(
                                     onClick = { viewModel.setSelectedPaymentMethod(method) },
                                     colors = RadioButtonDefaults.colors(selectedColor = RosePrimary)
                                 )
-                                Text(text = label, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1E1A1D))
+                                Column {
+                                    Text(text = label, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1E1A1D))
+                                    if (method == PaymentMethod.UPI) {
+                                        Text(
+                                            text = "QR Code scan karein ya UPI ID se pay karein • 10 min timer",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF7A6D72)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -618,7 +628,8 @@ fun BookingSummaryScreen(
             }
         }
 
-        // Sticky Bottom Slide to Confirm Booking with Light Green Fill
+        val isUpiSelected = selectedPaymentMethod == PaymentMethod.UPI
+        // Sticky Bottom Slide to Confirm Booking / Pay via UPI
         SlideActionBar(
             leftSummaryText = "Total Payable",
             rightAmountText = "₹${finalTotal.toInt()}",
@@ -626,15 +637,21 @@ fun BookingSummaryScreen(
             savingsBadgeText = if (discountAmt > 0 && !appliedPromoCode.isNullOrBlank()) {
                 "✓ $appliedPromoCode • Saved ₹${discountAmt.toInt()}"
             } else null,
-            idlePrompt = "Slide to Confirm Booking  >>>",
-            releasePrompt = "Release to Confirm ✓",
+            idlePrompt = if (isUpiSelected) "Slide to Pay via UPI  >>>" else "Slide to Confirm Booking  >>>",
+            releasePrompt = if (isUpiSelected) "Release to Pay via UPI ✓" else "Release to Confirm ✓",
             onSlideCompleted = {
                 val cleanMehndiAddress = viewModel.sanitizeCustomerAddress(serviceAddress)
                 if (isMehndiBooking && cleanMehndiAddress.length < 8) {
                     localAddressError = "Mehndi booking ke liye apna complete address daalna compulsory hai."
                 } else {
                     localAddressError = null
-                    viewModel.confirmBooking()
+                    if (isUpiSelected) {
+                        if (viewModel.startUpiPaymentSession()) {
+                            onProceedToUpiPayment()
+                        }
+                    } else {
+                        viewModel.confirmBooking()
+                    }
                 }
             },
             isLoading = bookingState is BookingUiState.Loading,
@@ -768,6 +785,12 @@ fun BookingDetailScreen(
                         label = "Payment",
                         value = "${booking.paymentMethod.name} (${booking.paymentStatus.name})"
                     )
+                    if (parsedNotes.upiTransactionRef.isNotBlank()) {
+                        DetailRow(label = "UPI Ref / UTR", value = parsedNotes.upiTransactionRef)
+                    }
+                    if (parsedNotes.payerUpiId.isNotBlank()) {
+                        DetailRow(label = "Payer UPI ID", value = parsedNotes.payerUpiId)
+                    }
                     if (parsedNotes.customerNotes.isNotBlank()) {
                         DetailRow(label = "Notes", value = parsedNotes.customerNotes)
                     }

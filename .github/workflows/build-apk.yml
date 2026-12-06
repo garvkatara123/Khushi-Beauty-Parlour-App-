@@ -105,34 +105,57 @@ jobs:
           test -s KhushiBeautyParlour.apk
           ls -lh KhushiBeautyParlour.apk
 
+      - name: Generate Printable App Download QR Code PNG
+        run: |
+          DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/KhushiBeautyParlour.apk"
+          python3 -m pip install --quiet qrcode pillow >/dev/null 2>&1 || true
+          python3 scripts/generate_download_qr.py "$DIRECT_URL" "KhushiBeautyParlour-Download-QR.png" || true
+          ls -lh KhushiBeautyParlour-Download-QR.png || true
+
       - name: Upload APK to Actions Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: KhushiBeautyParlour-APK
-          path: KhushiBeautyParlour.apk
+          path: |
+            KhushiBeautyParlour.apk
+            KhushiBeautyParlour-Download-QR.png
           retention-days: 90
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish APK & Download QR to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG_NAME="v1.0.${GITHUB_RUN_NUMBER}"
           DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/KhushiBeautyParlour.apk"
-          RELEASE_NOTES="$(printf '## Khushi Beauty Parlour - Android App APK\n\nTap the direct link below (or **KhushiBeautyParlour.apk** in **Assets**) to download and install on Android:\n\n### Direct APK Download Link (Always Latest)\n%s\n\n- **Build:** `%s`\n- **Commit:** `%s`\n' "$DIRECT_URL" "$TAG_NAME" "$GITHUB_SHA")"
+          QR_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/KhushiBeautyParlour-Download-QR.png"
+          RELEASE_NOTES="$(printf '## Khushi Beauty Parlour - Android App APK\n\nTap the direct link below or scan the QR Code image in **Assets** to download and install on Android:\n\n### Direct APK Download Link (Always Latest)\n%s\n\n### Printable Customer Download QR Code PNG\n%s\n\n- **Build:** `%s`\n- **Commit:** `%s`\n' "$DIRECT_URL" "$QR_URL" "$TAG_NAME" "$GITHUB_SHA")"
 
           gh release delete "$TAG_NAME" --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes >/dev/null 2>&1 || true
-          gh release create "$TAG_NAME" KhushiBeautyParlour.apk \
-            --repo "${GITHUB_REPOSITORY}" \
-            --target "${GITHUB_SHA}" \
-            --title "Khushi Beauty Parlour APK (${TAG_NAME})" \
-            --notes "$RELEASE_NOTES" \
-            --latest
+
+          if [ -s KhushiBeautyParlour-Download-QR.png ]; then
+            gh release create "$TAG_NAME" KhushiBeautyParlour.apk KhushiBeautyParlour-Download-QR.png \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
+              --title "Khushi Beauty Parlour APK (${TAG_NAME})" \
+              --notes "$RELEASE_NOTES" \
+              --latest
+          else
+            gh release create "$TAG_NAME" KhushiBeautyParlour.apk \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
+              --title "Khushi Beauty Parlour APK (${TAG_NAME})" \
+              --notes "$RELEASE_NOTES" \
+              --latest
+          fi
 
           {
-            echo "## Khushi Beauty Parlour APK Published!"
+            echo "## Khushi Beauty Parlour APK & QR Code Published!"
             echo ""
             echo "### Direct APK Download Link (Always Latest)"
             echo "${DIRECT_URL}"
+            echo ""
+            echo "### Printable Download QR Code Image (Scan -> Direct APK Download)"
+            echo "${QR_URL}"
             echo ""
             echo "### Release Page"
             echo "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME}"

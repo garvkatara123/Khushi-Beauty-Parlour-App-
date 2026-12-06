@@ -53,6 +53,7 @@ import com.example.ui.screens.customer.ParlourGalleryScreen
 import com.example.ui.screens.customer.ProfileEditScreen
 import com.example.ui.screens.customer.ReviewBookingScreen
 import com.example.ui.screens.customer.ServiceCatalogueScreen
+import com.example.ui.screens.customer.UpiPaymentScreen
 import com.example.ui.components.AutoNotificationPermissionPopup
 import com.example.ui.screens.salon.SalonOwnerPortalScreen
 import com.example.ui.screens.staff.StaffDashboardScreen
@@ -395,7 +396,25 @@ fun ParlourNavGraph(
                     BookingSummaryScreen(
                         viewModel = viewModel,
                         onNavigateBack = { navController.popBackStack() },
+                        onProceedToUpiPayment = {
+                            navController.navigate(Screen.UpiPayment.route)
+                        },
                         onBookingConfirmed = { booking ->
+                            lastConfirmedBooking = booking
+                            viewModel.resetBookingState()
+                            navController.navigate(Screen.BookingConfirmation.route) {
+                                popUpTo(Screen.CustomerHome.route) { inclusive = false }
+                            }
+                        }
+                    )
+                }
+
+                // [7b. UPI QR / UPI ID Payment with 10-Min Countdown]
+                composable(Screen.UpiPayment.route) {
+                    UpiPaymentScreen(
+                        viewModel = viewModel,
+                        onNavigateBack = { navController.popBackStack() },
+                        onPaymentConfirmed = { booking ->
                             lastConfirmedBooking = booking
                             viewModel.resetBookingState()
                             navController.navigate(Screen.BookingConfirmation.route) {

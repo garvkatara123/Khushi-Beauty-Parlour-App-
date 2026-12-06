@@ -598,6 +598,12 @@ fun BookingConfirmationScreen(
                             ConfirmRow("Discount Saved", "- ₹${parsedNotes.discountAmount}", Color(0xFF2E7D32))
                         }
                         ConfirmRow("Payment", "${booking?.paymentMethod?.name ?: "CASH"} (${booking?.paymentStatus?.name ?: "PENDING"})")
+                        if (parsedNotes.upiTransactionRef.isNotBlank()) {
+                            ConfirmRow("UPI Ref / UTR", parsedNotes.upiTransactionRef, Color(0xFF2E7D32))
+                        }
+                        if (parsedNotes.payerUpiId.isNotBlank()) {
+                            ConfirmRow("Payer UPI ID", parsedNotes.payerUpiId)
+                        }
                         HorizontalDivider(color = RoseGoldBorder.copy(alpha = 0.45f))
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,

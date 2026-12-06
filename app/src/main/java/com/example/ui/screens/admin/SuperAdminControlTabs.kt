@@ -471,6 +471,9 @@ fun SuperAdminSettingsAccessTab(viewModel: ParlourViewModel) {
     var adminEmailsText by remember(settings.adminEmails) {
         mutableStateOf(settings.adminEmails.joinToString(", "))
     }
+    var parlourUpiId by remember(settings.parlourUpiId) {
+        mutableStateOf(settings.parlourUpiId)
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -867,16 +870,38 @@ fun SuperAdminSettingsAccessTab(viewModel: ParlourViewModel) {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = parlourUpiId,
+                        onValueChange = { parlourUpiId = it.replace(" ", "") },
+                        label = { Text("Parlour Receiving UPI ID (for QR & UPI Pay)") },
+                        placeholder = { Text("e.g. khushiparlour@okhdfcbank or 9410448040@ybl") },
+                        supportingText = {
+                            Text(
+                                text = "Customers ke QR code aur UPI payments isi UPI ID par aayenge.",
+                                fontSize = 11.sp
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("parlour_upi_id_input")
+                    )
                     Button(
                         onClick = {
+                            val cleanUpi = parlourUpiId.trim()
+                            if (cleanUpi.isNotBlank() && !com.example.payments.UpiPaymentHelper.isValidUpiId(cleanUpi)) {
+                                Toast.makeText(context, "Valid UPI ID daalein (jaise name@okhdfcbank)", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
                             viewModel.updateParlourSettings(
                                 parlourName = parlourName,
                                 businessHours = businessHours,
                                 whatsappNumber = whatsappNumber,
                                 staffPin = staffPin,
-                                ownerPin = ownerPin
+                                ownerPin = ownerPin,
+                                parlourUpiId = cleanUpi
                             )
-                            Toast.makeText(context, "Parlour settings updated!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Parlour settings & UPI ID updated!", Toast.LENGTH_SHORT).show()
                         },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E1A1D)),
@@ -889,6 +914,13 @@ fun SuperAdminSettingsAccessTab(viewModel: ParlourViewModel) {
                     }
                 }
             }
+        }
+
+        // Card 2b: Customer App Download QR Code (Printable & Shareable)
+        item {
+            com.example.ui.components.AppDownloadQrSettingsCard(
+                viewModel = viewModel
+            )
         }
 
         // Card 3: Google Business Profile, Fixed Parlour Map Address & Review Integration

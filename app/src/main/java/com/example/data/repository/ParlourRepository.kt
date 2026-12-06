@@ -1212,15 +1212,22 @@ class ParlourRepository private constructor() {
         businessHours: String,
         whatsappNumber: String,
         staffPin: String,
-        ownerPin: String
+        ownerPin: String,
+        parlourUpiId: String = ""
     ) {
         val current = _parlourSettings.value
+        val cleanUpi = parlourUpiId.trim()
+        val resolvedUpi = when {
+            cleanUpi.isNotBlank() && com.example.payments.UpiPaymentHelper.isValidUpiId(cleanUpi) -> cleanUpi
+            else -> current.parlourUpiId
+        }
         val updated = current.copy(
             parlourName = parlourName.trim().ifBlank { current.parlourName },
             businessHours = businessHours.trim().ifBlank { current.businessHours },
             whatsappNumber = whatsappNumber.trim().ifBlank { current.whatsappNumber },
             staffPin = staffPin.trim().ifBlank { current.staffPin },
-            ownerPin = ownerPin.trim().ifBlank { current.ownerPin }
+            ownerPin = ownerPin.trim().ifBlank { current.ownerPin },
+            parlourUpiId = resolvedUpi
         )
         _parlourSettings.value = updated
         syncSalonFromSettings(updated)
@@ -1229,7 +1236,7 @@ class ParlourRepository private constructor() {
             actionType = "SETTINGS_UPDATED",
             actorRole = "Super Admin",
             title = "Parlour Settings Updated",
-            details = "Hours: ${updated.businessHours} • WhatsApp: ${updated.whatsappNumber}"
+            details = "Hours: ${updated.businessHours} • WhatsApp: ${updated.whatsappNumber} • UPI: ${updated.parlourUpiId}"
         )
         prependAuditEntryLocally(auditEntry)
         val ds = firestoreDataSource
@@ -1248,6 +1255,25 @@ class ParlourRepository private constructor() {
             "Updated hours (${updated.businessHours}) and contact (${updated.whatsappNumber}).",
             "SETTINGS"
         )
+    }
+
+    fun updateAppDownloadUrl(url: String): Result<String> {
+        val clean = url.trim()
+        if (clean.isNotBlank() && !com.example.ui.components.AppDownloadQrHelper.isValidDownloadUrl(clean)) {
+            return Result.failure(Exception("Valid https:// download link daalein (jaise https://github.com/.../KhushiBeautyParlour.apk)"))
+        }
+        val current = _parlourSettings.value
+        val updated = current.copy(appDownloadUrl = clean)
+        _parlourSettings.value = updated
+        persistSettings()
+        val auditEntry = buildAuditEntry(
+            actionType = "APP_QR_LINK_UPDATED",
+            actorRole = currentActorLabel(),
+            title = "App Download QR Link Updated",
+            details = if (clean.isBlank()) "App download link cleared" else "Updated customer app download QR link"
+        )
+        prependAuditEntryLocally(auditEntry)
+        return Result.success(clean)
     }
 
     fun setRole(role: UserRole) {
@@ -1833,7 +1859,9 @@ class ParlourRepository private constructor() {
         notes: String,
         promoCode: String? = null,
         discountAmount: Double = 0.0,
-        serviceAddress: String = ""
+        serviceAddress: String = "",
+        upiTransactionRef: String = "",
+        payerUpiId: String = ""
     ): Result<Booking> {
         if (services.isEmpty()) {
             return Result.failure(Exception("Please select at least one service"))
@@ -1903,6 +1931,14 @@ class ParlourRepository private constructor() {
                     }
                 }
                 append("Offer Applied: $offerDescriptor | Discount: ₹${discountAmount.toInt()} | Original: ₹${subtotal.toInt()}")
+            }
+            if (upiTransactionRef.isNotBlank()) {
+                if (isNotEmpty()) append(" | ")
+                append("UPI Ref: ${upiTransactionRef.trim().take(35)}")
+            }
+            if (payerUpiId.isNotBlank()) {
+                if (isNotEmpty()) append(" | ")
+                append("Payer UPI: ${payerUpiId.trim().take(80)}")
             }
             if (notes.isNotBlank()) {
                 if (isNotEmpty()) append(" | ")
@@ -1980,7 +2016,7 @@ class ParlourRepository private constructor() {
             amount = finalAmount,
             paymentMethod = paymentMethod,
             paymentStatus = booking.paymentStatus,
-            transactionId = "TXN-" + UUID.randomUUID().toString().take(8).uppercase(),
+            transactionId = upiTransactionRef.trim().ifBlank { "TXN-" + UUID.randomUUID().toString().take(8).uppercase() },
             paymentDate = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date()),
             invoiceNumber = "INV-" + (2000 + (newBookingId % 8000)),
             salonId = currentSalon?.id ?: 1L
@@ -2055,6 +2091,45 @@ class ParlourRepository private constructor() {
             timeSlot = timeSlot,
             paymentMethod = paymentMethod,
             notes = notes
+        )
+    }
+
+    fun recordFailedUpiPayment(
+        sessionId: String,
+        serviceName: String,
+        amount: Double,
+        reason: String
+    ) {
+        val currentSalon = _activeSalon.value ?: _salons.value.firstOrNull()
+        val customer = _currentCustomer.value
+        val failedRecord = PaymentRecord(
+            id = (_payments.value.maxOfOrNull { it.id } ?: 700L) + 1L,
+            bookingId = 0L,
+            bookingRef = sessionId,
+            serviceName = serviceName.ifBlank { "Salon Service" },
+            amount = amount,
+            paymentMethod = PaymentMethod.UPI,
+            paymentStatus = PaymentStatus.FAILED,
+            transactionId = sessionId,
+            paymentDate = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date()),
+            invoiceNumber = "FAIL-" + sessionId.takeLast(6),
+            salonId = currentSalon?.id ?: 1L
+        )
+        _payments.value = listOf(failedRecord) + _payments.value
+        val auditEntry = buildAuditEntry(
+            actionType = "UPI_PAYMENT_FAILED",
+            actorRole = customer?.fullName ?: "Customer",
+            title = "UPI Payment Failed ($sessionId)",
+            details = "$serviceName • ₹${amount.toInt()} • $reason"
+        )
+        prependAuditEntryLocally(auditEntry)
+        addNotification(
+            title = "UPI Payment Failed",
+            message = "₹${amount.toInt()} ka UPI payment 10 minute ke andar complete nahi hua ($serviceName). Dobara booking try karein.",
+            type = "PAYMENT",
+            audience = "CUSTOMER",
+            customerPhone = customer?.phone.orEmpty(),
+            showSystemAlert = false
         )
     }
 
