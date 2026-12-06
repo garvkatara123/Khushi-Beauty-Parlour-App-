@@ -38,11 +38,14 @@ jobs:
           set +o pipefail
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "${SDKMANAGER}" ]; then
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          fi
           echo "Using preinstalled sdkmanager: ${SDKMANAGER}"
           yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
-          yes | "${SDKMANAGER}" "platform-tools" "build-tools;36.0.0" "platforms;android-36" "platforms;android-36.1"
+          yes | "${SDKMANAGER}" "platform-tools" "build-tools;36.0.0" "platforms;android-36" "platforms;android-36.1" || true
           yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
-          ls -la "${SDK_ROOT}/platforms" "${SDK_ROOT}/build-tools"
+          ls -la "${SDK_ROOT}/platforms" "${SDK_ROOT}/build-tools" || true
 
       - name: Prepare signing keystore and environment files
         env:
@@ -117,7 +120,7 @@ jobs:
           DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/KhushiBeautyParlour.apk"
           RELEASE_NOTES="$(printf '## Khushi Beauty Parlour - Android App APK\n\nTap the direct link below (or **KhushiBeautyParlour.apk** in **Assets**) to download and install on Android:\n\n### Direct APK Download Link (Always Latest)\n%s\n\n- **Build:** `%s`\n- **Commit:** `%s`\n' "$DIRECT_URL" "$TAG_NAME" "$GITHUB_SHA")"
 
-          gh release delete "$TAG_NAME" --repo "${GITHUB_REPOSITORY}" --yes >/dev/null 2>&1 || true
+          gh release delete "$TAG_NAME" --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes >/dev/null 2>&1 || true
           gh release create "$TAG_NAME" KhushiBeautyParlour.apk \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${GITHUB_SHA}" \
