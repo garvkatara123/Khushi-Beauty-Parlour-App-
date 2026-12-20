@@ -168,7 +168,7 @@ data class FirestoreServiceDoc(
         return when {
             category.contains("Hair", ignoreCase = true) -> R.drawable.bridal_look_1
             category.contains("Makeup", ignoreCase = true) -> R.drawable.bridal_look_5
-            category.contains("Mehndi", ignoreCase = true) -> R.drawable.bridal_look_3
+            category.contains("Mehndi", ignoreCase = true) || category.contains("Mehandi", ignoreCase = true) -> R.drawable.img_cat_mehndi
             category.contains("Skin", ignoreCase = true) || category.contains("Facial", ignoreCase = true) -> R.drawable.bridal_look_2
             else -> R.drawable.bridal_look_4
         }
@@ -333,6 +333,8 @@ data class FirestoreParlourSettingsDoc(
     val businessHours: String = "10:00 AM - 8:00 PM",
     val whatsappNumber: String = "+91 94104 48040",
     val simpleAdminName: String = "Mummy (Admin)",
+    val adminKey: String = ADMIN_DEFAULT_KEY,
+    val superAdminKey: String = SUPER_ADMIN_DEFAULT_KEY,
     @get:PropertyName("isSimpleAdminEnabled") @set:PropertyName("isSimpleAdminEnabled")
     var isSimpleAdminEnabled: Boolean = true,
     @get:PropertyName("isPinTestingEnabled") @set:PropertyName("isPinTestingEnabled")
@@ -343,13 +345,28 @@ data class FirestoreParlourSettingsDoc(
     val superAdminPasswordHash: String = "",
     val allowAdminCancelBooking: Boolean = true,
     val allowAdminCollectPayment: Boolean = true,
-    val adminEmails: List<String> = listOf(BOOTSTRAPPED_ADMIN_EMAIL),
+    val adminEmails: List<String> = DEFAULT_ADMIN_EMAILS,
     val aboutBio: String = "",
     val parlourAddress: String = "",
+    val parlourMapsUrl: String = "",
+    val googleBusinessEmail: String = BOOTSTRAPPED_ADMIN_EMAIL,
+    val googleBusinessProfileUrl: String = "",
+    val googleReviewUrl: String = "",
+    val enableGoogleReviewPrompt: Boolean = true,
+    @get:PropertyName("isGoogleBusinessLinked") @set:PropertyName("isGoogleBusinessLinked")
+    var isGoogleBusinessLinked: Boolean = false,
+    val parlourUpiId: String = "",
+    val appDownloadUrl: String = "",
+    val brandLogoBase64: String = "",
+    val brandBannerBase64: String = "",
+    val instagramUrl: String = "",
+    val facebookUrl: String = "",
+    val websiteUrl: String = "",
+    val themeAccentHex: String = "#C2185B",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun mergeInto(current: ParlourSettings): ParlourSettings {
-        val normalizedEmails = (adminEmails + BOOTSTRAPPED_ADMIN_EMAIL)
+        val normalizedEmails = (adminEmails + DEFAULT_ADMIN_EMAILS)
             .map { it.trim().lowercase() }
             .filter { it.contains("@") }
             .distinct()
@@ -359,6 +376,8 @@ data class FirestoreParlourSettingsDoc(
             businessHours = businessHours.ifBlank { current.businessHours },
             whatsappNumber = whatsappNumber.ifBlank { current.whatsappNumber },
             simpleAdminName = simpleAdminName.ifBlank { current.simpleAdminName },
+            adminKey = adminKey.ifBlank { current.adminKey.ifBlank { ADMIN_DEFAULT_KEY } },
+            superAdminKey = superAdminKey.ifBlank { current.superAdminKey.ifBlank { SUPER_ADMIN_DEFAULT_KEY } },
             isSimpleAdminEnabled = isSimpleAdminEnabled,
             isPinTestingEnabled = isPinTestingEnabled,
             adminLoginPhone = adminLoginPhone.ifBlank { current.adminLoginPhone },
@@ -369,7 +388,21 @@ data class FirestoreParlourSettingsDoc(
             allowAdminCollectPayment = allowAdminCollectPayment,
             adminEmails = normalizedEmails,
             aboutBio = aboutBio.ifBlank { current.aboutBio },
-            parlourAddress = parlourAddress.ifBlank { current.parlourAddress }
+            parlourAddress = parlourAddress.ifBlank { current.parlourAddress },
+            parlourMapsUrl = parlourMapsUrl.ifBlank { current.parlourMapsUrl },
+            googleBusinessEmail = googleBusinessEmail.ifBlank { current.googleBusinessEmail.ifBlank { BOOTSTRAPPED_ADMIN_EMAIL } },
+            googleBusinessProfileUrl = googleBusinessProfileUrl.ifBlank { current.googleBusinessProfileUrl },
+            googleReviewUrl = googleReviewUrl.ifBlank { current.googleReviewUrl },
+            enableGoogleReviewPrompt = enableGoogleReviewPrompt,
+            isGoogleBusinessLinked = isGoogleBusinessLinked || current.isGoogleBusinessLinked,
+            parlourUpiId = parlourUpiId.ifBlank { current.parlourUpiId },
+            appDownloadUrl = appDownloadUrl.ifBlank { current.appDownloadUrl },
+            brandLogoBase64 = brandLogoBase64,
+            brandBannerBase64 = brandBannerBase64,
+            instagramUrl = instagramUrl,
+            facebookUrl = facebookUrl,
+            websiteUrl = websiteUrl,
+            themeAccentHex = themeAccentHex.ifBlank { current.themeAccentHex }
         )
     }
 }

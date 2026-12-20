@@ -33,7 +33,20 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
-internal const val BOOTSTRAPPED_ADMIN_EMAIL = "kataragarv899@gmail.com"
+internal const val BOOTSTRAPPED_ADMIN_EMAIL = "kataragarv388@gmail.com"
+internal const val DELEGATED_ADMIN_EMAIL = "seemakatarasbd@gmail.com"
+internal const val SUPER_ADMIN_DEFAULT_KEY = "SADM-0001"
+internal const val ADMIN_DEFAULT_KEY = "ADM-0001"
+internal val DEFAULT_ADMIN_EMAILS: List<String> = listOf(
+    BOOTSTRAPPED_ADMIN_EMAIL,
+    DELEGATED_ADMIN_EMAIL
+)
+
+internal fun isBootstrappedOrDelegatedAdminEmail(email: String?): Boolean {
+    val clean = email?.trim()?.lowercase(java.util.Locale.US) ?: return false
+    return clean == BOOTSTRAPPED_ADMIN_EMAIL.lowercase(java.util.Locale.US) ||
+        clean == DELEGATED_ADMIN_EMAIL.lowercase(java.util.Locale.US)
+}
 
 internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

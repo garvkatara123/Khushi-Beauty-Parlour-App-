@@ -792,7 +792,7 @@ fun SuperAdminSettingsAccessTab(viewModel: ParlourViewModel) {
                         value = adminEmailsText,
                         onValueChange = { adminEmailsText = it },
                         label = { Text("Admin Emails (comma separated)") },
-                        placeholder = { Text("kataragarv899@gmail.com, mummy@gmail.com") },
+                        placeholder = { Text("kataragarv388@gmail.com, seemakatarasbd@gmail.com") },
                         supportingText = {
                             Text(
                                 text = "Add Mummy's Gmail here so Admin device receives live bookings & can edit services/prices.",

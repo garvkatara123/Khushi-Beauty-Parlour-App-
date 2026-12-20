@@ -72,6 +72,7 @@ import com.example.ui.components.KhushiTextField
 import com.example.ui.components.LuxurySalonBackground
 import com.example.ui.components.SlideActionBar
 import com.example.ui.components.SlotSelector
+import com.example.ui.components.ServiceThumbnailImage
 import com.example.ui.components.resolveServiceImageRes
 import com.example.ui.theme.HotPinkAccent
 import com.example.ui.theme.RoseContainer
@@ -116,6 +117,15 @@ fun BookingSlotScreen(
         if (isMehndiBooking) {
             viewModel.prefillServiceAddressFromProfile()
         }
+    }
+
+    LaunchedEffect(selectedDate) {
+        viewModel.refreshSlots()
+    }
+
+    val isTodaySelected = remember(selectedDate) {
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
+        selectedDate.trim() == today
     }
 
     val formattedDateHeading = remember(selectedDate) {
@@ -279,8 +289,8 @@ fun BookingSlotScreen(
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp)
                         ) {
-                            Image(
-                                painter = painterResource(id = resolveServiceImageRes(srv)),
+                            ServiceThumbnailImage(
+                                service = srv,
                                 contentDescription = srv.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -366,6 +376,11 @@ fun BookingSlotScreen(
                     slots = availableSlots,
                     selectedSlot = selectedSlot,
                     selectedDateHeading = formattedDateHeading,
+                    emptyMessage = if (isTodaySelected) {
+                        "Aaj ke sabhi time slots nikal chuke hain. Kripya kal ya aage ki date select karein."
+                    } else {
+                        "Is date par koi available slot nahi mila. Kripya doosri date try karein."
+                    },
                     onSlotSelected = {
                         viewModel.setSelectedSlot(it)
                         validationError = null
@@ -526,24 +541,11 @@ fun BookingConfirmationScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
             ) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                Box(
-                    modifier = Modifier
-                        .size(90.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFE8F5E9)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "Confirmed",
-                        tint = SlotAvailableGreen,
-                        modifier = Modifier.size(54.dp)
-                    )
-                }
+                com.example.ui.components.AnimatedGreenSuccessTick(size = 118.dp)
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
                     text = "Booking Confirmed!",

@@ -63,7 +63,8 @@ fun SlotSelector(
     selectedSlot: String?,
     onSlotSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
-    selectedDateHeading: String? = null
+    selectedDateHeading: String? = null,
+    emptyMessage: String? = null
 ) {
     val morningSlots = remember(slots) { slots.filter { it.startTimeMinutes < 720 } } // 10:00 AM - 11:45 AM
     val afternoonSlots = remember(slots) { slots.filter { it.startTimeMinutes in 720..959 } } // 12:00 PM - 3:45 PM
@@ -147,13 +148,20 @@ fun SlotSelector(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 20.dp),
+                        .padding(vertical = 20.dp, horizontal = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
+                    val message = when {
+                        slots.isEmpty() && !emptyMessage.isNullOrBlank() -> emptyMessage
+                        slots.isNotEmpty() && visibleSlots.isEmpty() ->
+                            "$selectedPeriod ke sabhi slots nikal chuke hain. All ya agla time period dekhein."
+                        else -> "No slots available for this selection."
+                    }
                     Text(
-                        text = "Loading 15-min slots (10:00 AM - 8:00 PM)...",
+                        text = message,
                         fontSize = 13.sp,
-                        color = Color.Gray
+                        color = Color(0xFF6B5D63),
+                        textAlign = TextAlign.Center
                     )
                 }
             } else {

@@ -395,6 +395,10 @@ class ParlourViewModel(
                 serviceDurationMinutes = duration
             )
             _availableSlots.value = slots
+            val currentSelection = _selectedSlot.value
+            if (currentSelection != null && slots.none { it.timeText == currentSelection && it.isAvailable }) {
+                _selectedSlot.value = null
+            }
         }
     }
 
@@ -497,7 +501,7 @@ class ParlourViewModel(
             createdAtMillis = nowMillis,
             expiresAtMillis = nowMillis + UPI_PAYMENT_WINDOW_MILLIS,
             status = UpiSessionStatus.AWAITING_PAYMENT,
-            statusMessage = "10 minute ke andar QR scan karein ya apni UPI ID se payment complete karein."
+            statusMessage = "10 minute ke andar UPI app se payment complete karein — success hote hi booking automatically confirm ho jayegi."
         )
         return true
     }
@@ -519,7 +523,7 @@ class ParlourViewModel(
             return current.status == UpiSessionStatus.FAILED_EXPIRED
         }
         if (current.isExpired(nowMillis)) {
-            val failMsg = "10 minute ke andar payment complete nahi hua, isliye payment fail ho gaya."
+            val failMsg = "10 minute ke andar payment complete nahi hua, isliye payment fail ho gaya aur booking confirm nahi hui."
             _upiPaymentSession.value = current.copy(
                 status = UpiSessionStatus.FAILED_EXPIRED,
                 statusMessage = failMsg
@@ -541,7 +545,7 @@ class ParlourViewModel(
     ) {
         if (checkAndExpireUpiSessionIfTimedOut(nowMillis)) return
         val current = _upiPaymentSession.value ?: return
-        if (current.status == UpiSessionStatus.PAID_CONFIRMED) return
+        if (current.status == UpiSessionStatus.PAID_CONFIRMED || current.status == UpiSessionStatus.PROCESSING) return
 
         when (val outcome = UpiPaymentHelper.parseUpiIntentResult(rawResponse)) {
             is UpiIntentOutcome.Success -> {
@@ -555,19 +559,25 @@ class ParlourViewModel(
                 _upiPaymentSession.value = current.copy(
                     status = UpiSessionStatus.AWAITING_PAYMENT,
                     utrReference = outcome.txnId,
-                    statusMessage = "UPI app ne payment SUBMITTED dikhaya hai. Bank confirm hote hi 12-digit UTR daalkar verify karein."
+                    statusMessage = "Payment abhi bank me pending hai. Payment successful hone par hi booking confirm hogi."
                 )
             }
             is UpiIntentOutcome.Failed -> {
+                repository.recordFailedUpiPayment(
+                    sessionId = current.sessionId,
+                    serviceName = current.serviceSummary,
+                    amount = current.amount,
+                    reason = outcome.reason
+                )
                 _upiPaymentSession.value = current.copy(
                     status = UpiSessionStatus.FAILED_PAYMENT,
-                    statusMessage = outcome.reason
+                    statusMessage = "Payment fail ho gaya — isliye booking confirm nahi hui. Kripya dobara try karein."
                 )
             }
             UpiIntentOutcome.Cancelled -> {
                 _upiPaymentSession.value = current.copy(
-                    status = UpiSessionStatus.AWAITING_PAYMENT,
-                    statusMessage = "Payment complete nahi hua. Timer khatam hone se pehle dobara QR scan karein ya UPI app se pay karein."
+                    status = UpiSessionStatus.FAILED_PAYMENT,
+                    statusMessage = "Payment complete nahi hua (cancelled) — booking confirm nahi hui. Dobara pay karein."
                 )
             }
         }
@@ -855,6 +865,52 @@ class ParlourViewModel(
 
     fun updateAppDownloadUrl(url: String): Result<String> = repository.updateAppDownloadUrl(url)
 
+    fun updateBrandSettings(
+        parlourName: String? = null,
+        simpleAdminName: String? = null,
+        aboutBio: String? = null,
+        businessHours: String? = null,
+        whatsappNumber: String? = null,
+        parlourAddress: String? = null,
+        parlourMapsUrl: String? = null,
+        googleBusinessEmail: String? = null,
+        googleBusinessProfileUrl: String? = null,
+        googleReviewUrl: String? = null,
+        instagramUrl: String? = null,
+        facebookUrl: String? = null,
+        websiteUrl: String? = null,
+        themeAccentHex: String? = null,
+        brandLogoBase64: String? = null,
+        brandBannerBase64: String? = null,
+        parlourUpiId: String? = null,
+        appDownloadUrl: String? = null,
+        enableGoogleReviewPrompt: Boolean? = null,
+        actorRole: String = "Admin"
+    ) = repository.updateBrandSettings(
+        parlourName = parlourName,
+        simpleAdminName = simpleAdminName,
+        aboutBio = aboutBio,
+        businessHours = businessHours,
+        whatsappNumber = whatsappNumber,
+        parlourAddress = parlourAddress,
+        parlourMapsUrl = parlourMapsUrl,
+        googleBusinessEmail = googleBusinessEmail,
+        googleBusinessProfileUrl = googleBusinessProfileUrl,
+        googleReviewUrl = googleReviewUrl,
+        instagramUrl = instagramUrl,
+        facebookUrl = facebookUrl,
+        websiteUrl = websiteUrl,
+        themeAccentHex = themeAccentHex,
+        brandLogoBase64 = brandLogoBase64,
+        brandBannerBase64 = brandBannerBase64,
+        parlourUpiId = parlourUpiId,
+        appDownloadUrl = appDownloadUrl,
+        enableGoogleReviewPrompt = enableGoogleReviewPrompt,
+        actorRole = actorRole
+    )
+
+    fun refreshLiveSync() = repository.refreshLiveSync()
+
     fun markNotificationAsRead(id: Long) = repository.markNotificationAsRead(id)
 
     fun markAllNotificationsAsRead() = repository.markAllNotificationsAsRead()
@@ -1113,7 +1169,8 @@ class ParlourViewModel(
         price: Double,
         durationMinutes: Int,
         description: String,
-        actorRole: String = "Admin"
+        actorRole: String = "Admin",
+        imageUrl: String = ""
     ): ServiceItem? = repository.addServiceForStaff(
         staffId = staffId,
         name = name,
@@ -1121,7 +1178,8 @@ class ParlourViewModel(
         price = price,
         durationMinutes = durationMinutes,
         description = description,
-        actorRole = actorRole
+        actorRole = actorRole,
+        imageUrl = imageUrl
     )
 
     fun toggleStaffApproved(staffId: Long) = repository.toggleStaffApproved(staffId)

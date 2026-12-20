@@ -96,6 +96,7 @@ import com.example.ui.components.LuxurySalonBackground
 import com.example.ui.components.ServiceCard
 import com.example.ui.components.SlideToBookBar
 import com.example.ui.components.StarRatingBar
+import com.example.ui.components.ServiceThumbnailImage
 import com.example.ui.components.resolveServiceImageRes
 import com.example.ui.theme.RoseContainer
 import com.example.ui.theme.RoseGoldSecondary
@@ -837,8 +838,8 @@ fun ServiceDetailScreen(
                     .fillMaxWidth()
                     .height(220.dp)
             ) {
-                Image(
-                    painter = painterResource(id = resolveServiceImageRes(service)),
+                ServiceThumbnailImage(
+                    service = service,
                     contentDescription = service.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

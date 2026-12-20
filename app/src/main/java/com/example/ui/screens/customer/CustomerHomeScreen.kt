@@ -75,6 +75,7 @@ import com.example.ui.components.FullScreenServiceImageDialog
 import com.example.ui.components.HomeCircularServicesGrid
 import com.example.ui.components.LuxurySalonBackground
 import com.example.ui.components.SlideToBookBar
+import com.example.ui.components.ServiceThumbnailImage
 import com.example.ui.components.resolveServiceImageRes
 import com.example.ui.theme.DeepRoseOfferEnd
 import com.example.ui.theme.DeepRoseOfferStart
@@ -661,8 +662,8 @@ private fun HomePopularServiceCard(
                     .clickable(onClick = onImageClick)
                     .testTag("home_service_img_${service.id}")
             ) {
-                Image(
-                    painter = painterResource(id = resolveServiceImageRes(service)),
+                ServiceThumbnailImage(
+                    service = service,
                     contentDescription = "${service.name} full view",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

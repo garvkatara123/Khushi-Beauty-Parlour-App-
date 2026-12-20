@@ -173,8 +173,8 @@ fun FullScreenServiceImageDialog(
                 .testTag("fullscreen_service_image_dialog")
         ) {
             // Full View Image
-            Image(
-                painter = painterResource(id = resolveServiceImageRes(service)),
+            ServiceThumbnailImage(
+                service = service,
                 contentDescription = service.name,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
@@ -543,7 +543,7 @@ fun HomeCircularServicesGrid(
         listOf(
             CircularServiceTile("Skin Care", "Skin Care", R.drawable.img_product_skincare, Icons.Default.FaceRetouchingNatural),
             CircularServiceTile("Waxing", "Waxing", R.drawable.img_cat_waxing, Icons.Default.WaterDrop),
-            CircularServiceTile("Mehndi", "Mehndi", R.drawable.bridal_look_4, Icons.Default.LocalFlorist),
+            CircularServiceTile("Mehndi", "Mehndi", R.drawable.img_cat_mehndi, Icons.Default.LocalFlorist),
             CircularServiceTile("More", null, R.drawable.img_cat_spa_more, Icons.Default.GridView)
         )
     }

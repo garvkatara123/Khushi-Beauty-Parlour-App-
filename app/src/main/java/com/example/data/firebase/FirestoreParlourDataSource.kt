@@ -71,8 +71,12 @@ class FirestoreParlourDataSource(
         return if (user.isEmailVerified && email.contains("@")) email else null
     }
 
-    internal fun isAdminTokenCaller(): Boolean {
+    internal fun isSuperAdminTokenCaller(): Boolean {
         return currentVerifiedEmailLower() == BOOTSTRAPPED_ADMIN_EMAIL.lowercase(Locale.US)
+    }
+
+    internal fun isAdminTokenCaller(): Boolean {
+        return isBootstrappedOrDelegatedAdminEmail(currentVerifiedEmailLower())
     }
 
     private suspend fun isAdminCaller(): Boolean {
@@ -86,7 +90,7 @@ class FirestoreParlourDataSource(
     }
 
     private fun normalizeAuthorizedEmails(rawEmails: Collection<String>): List<String> {
-        return (rawEmails + BOOTSTRAPPED_ADMIN_EMAIL)
+        return (rawEmails + DEFAULT_ADMIN_EMAILS)
             .map { it.trim().lowercase(Locale.US) }
             .filter { it.length >= 5 && it.contains("@") }
             .distinct()
@@ -1237,6 +1241,7 @@ class FirestoreParlourDataSource(
             "durationMinutes" to service.durationMinutes.coerceIn(5, 600),
             "price" to service.price.coerceIn(1.0, 500000.0),
             "originalPrice" to maxOf(service.originalPrice, service.price).coerceIn(1.0, 500000.0),
+            "imageUrl" to service.imageUrl.take(220000),
             "eligibleStaffIds" to service.eligibleStaffIds.take(20),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -1372,7 +1377,7 @@ class FirestoreParlourDataSource(
             "originalPrice" to maxOf(svc.originalPrice, svc.price).coerceIn(1.0, 500000.0),
             "rating" to svc.rating.toDouble().coerceIn(0.0, 5.0),
             "reviewsCount" to svc.reviewsCount.coerceIn(0, 1000000),
-            "imageUrl" to svc.imageUrl.take(500),
+            "imageUrl" to svc.imageUrl.take(220000),
             "eligibleStaffIds" to svc.eligibleStaffIds.take(20),
             "isPopular" to svc.isPopular,
             "isTrending" to svc.isTrending,
@@ -1427,7 +1432,7 @@ class FirestoreParlourDataSource(
     }
 
     private fun buildSettingsPayload(settings: ParlourSettings): Map<String, Any> {
-        val normalizedAdminEmails = (settings.adminEmails + BOOTSTRAPPED_ADMIN_EMAIL)
+        val normalizedAdminEmails = (settings.adminEmails + DEFAULT_ADMIN_EMAILS)
             .map { it.trim().lowercase(Locale.US) }
             .filter { it.length >= 5 && it.contains("@") }
             .distinct()
@@ -1437,6 +1442,8 @@ class FirestoreParlourDataSource(
             "businessHours" to settings.businessHours.ifBlank { "10:00 AM - 8:00 PM" }.take(80),
             "whatsappNumber" to settings.whatsappNumber.take(30),
             "simpleAdminName" to settings.simpleAdminName.ifBlank { "Mummy (Admin)" }.take(80),
+            "adminKey" to settings.adminKey.ifBlank { ADMIN_DEFAULT_KEY }.take(40),
+            "superAdminKey" to settings.superAdminKey.ifBlank { SUPER_ADMIN_DEFAULT_KEY }.take(40),
             "isSimpleAdminEnabled" to settings.isSimpleAdminEnabled,
             "isPinTestingEnabled" to settings.isPinTestingEnabled,
             "adminLoginPhone" to settings.adminLoginPhone.filter { it.isDigit() }.takeLast(10),
@@ -1448,8 +1455,71 @@ class FirestoreParlourDataSource(
             "adminEmails" to normalizedAdminEmails,
             "aboutBio" to settings.aboutBio.take(600),
             "parlourAddress" to settings.parlourAddress.take(250),
+            "parlourMapsUrl" to settings.parlourMapsUrl.take(500),
+            "googleBusinessEmail" to settings.googleBusinessEmail.trim().lowercase(Locale.US).ifBlank { BOOTSTRAPPED_ADMIN_EMAIL }.take(120),
+            "googleBusinessProfileUrl" to settings.googleBusinessProfileUrl.take(500),
+            "googleReviewUrl" to settings.googleReviewUrl.take(500),
+            "enableGoogleReviewPrompt" to settings.enableGoogleReviewPrompt,
+            "isGoogleBusinessLinked" to settings.isGoogleBusinessLinked,
+            "parlourUpiId" to settings.parlourUpiId.trim().take(100),
+            "appDownloadUrl" to settings.appDownloadUrl.trim().take(500),
+            "brandLogoBase64" to settings.brandLogoBase64.take(220_000),
+            "brandBannerBase64" to settings.brandBannerBase64.take(300_000),
+            "instagramUrl" to settings.instagramUrl.trim().take(300),
+            "facebookUrl" to settings.facebookUrl.trim().take(300),
+            "websiteUrl" to settings.websiteUrl.trim().take(300),
+            "themeAccentHex" to settings.themeAccentHex.trim().ifBlank { "#C2185B" }.take(16),
             "updatedAt" to FieldValue.serverTimestamp()
         )
+    }
+
+    suspend fun saveParlourBrandSettings(
+        settings: ParlourSettings,
+        auditLog: AuditLogEntry
+    ): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        val settingsRef = db.collection(COLLECTION_PARLOUR_SETTINGS).document(DOC_PARLOUR_MAIN)
+        val logRef = db.collection(COLLECTION_AUDIT_LOGS)
+            .document("LOG_${auditLog.id}_${UUID.randomUUID().toString().take(8)}")
+        return try {
+            val batch = db.batch()
+            val brandFields = mapOf<String, Any>(
+                "parlourName" to settings.parlourName.ifBlank { "Khushi Beauty Parlour" }.take(120),
+                "businessHours" to settings.businessHours.ifBlank { "10:00 AM - 8:00 PM" }.take(80),
+                "whatsappNumber" to settings.whatsappNumber.take(30),
+                "simpleAdminName" to settings.simpleAdminName.ifBlank { "Mummy (Admin)" }.take(80),
+                "aboutBio" to settings.aboutBio.take(600),
+                "parlourAddress" to settings.parlourAddress.take(250),
+                "parlourMapsUrl" to settings.parlourMapsUrl.take(500),
+                "googleBusinessEmail" to settings.googleBusinessEmail.trim().lowercase(Locale.US).ifBlank { BOOTSTRAPPED_ADMIN_EMAIL }.take(120),
+                "googleBusinessProfileUrl" to settings.googleBusinessProfileUrl.take(500),
+                "googleReviewUrl" to settings.googleReviewUrl.take(500),
+                "enableGoogleReviewPrompt" to settings.enableGoogleReviewPrompt,
+                "isGoogleBusinessLinked" to settings.isGoogleBusinessLinked,
+                "parlourUpiId" to settings.parlourUpiId.trim().take(100),
+                "appDownloadUrl" to settings.appDownloadUrl.trim().take(500),
+                "brandLogoBase64" to settings.brandLogoBase64.take(220_000),
+                "brandBannerBase64" to settings.brandBannerBase64.take(300_000),
+                "instagramUrl" to settings.instagramUrl.trim().take(300),
+                "facebookUrl" to settings.facebookUrl.trim().take(300),
+                "websiteUrl" to settings.websiteUrl.trim().take(300),
+                "themeAccentHex" to settings.themeAccentHex.trim().ifBlank { "#C2185B" }.take(16),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isSuperAdminTokenCaller()) {
+                batch.set(settingsRef, buildSettingsPayload(settings))
+            } else {
+                batch.update(settingsRef, brandFields)
+            }
+            batch.set(logRef, buildAuditPayload(auditLog, uid))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, settingsRef.path)
+            Result.failure(e)
+        }
     }
 
     private fun buildAuditPayload(entry: AuditLogEntry, uid: String): Map<String, Any> {

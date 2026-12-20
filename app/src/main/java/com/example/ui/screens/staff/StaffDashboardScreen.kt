@@ -731,7 +731,7 @@ private fun StaffAppointmentCard(
 
             // Zoomable Mehndi Pattern Card for Staff
             if (isMehndiBooking) {
-                val patternRes = matchedMehndiService?.let { resolveServiceImageRes(it) } ?: R.drawable.bridal_look_4
+                val patternRes = matchedMehndiService?.let { resolveServiceImageRes(it) } ?: R.drawable.img_cat_mehndi
                 val patternTitle = staffParsedNotes.mehndiPatternName
                     .ifBlank { matchedMehndiService?.name ?: booking.serviceName }
                 Surface(

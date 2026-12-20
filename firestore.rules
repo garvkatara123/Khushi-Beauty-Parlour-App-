@@ -39,10 +39,21 @@ service cloud.firestore {
         request.auth.token.email.size() >= 5;
     }
 
-    // Token-only bootstrapped Super Admin check (safe for allow list: zero DB lookups)
-    function isParlourAdminToken() {
+    // Token-only bootstrapped Super Admin check
+    function isSuperAdminToken() {
       return isVerifiedEmailCaller() &&
-        request.auth.token.email.lower() == 'kataragarv899@gmail.com';
+        request.auth.token.email.lower() == 'kataragarv388@gmail.com';
+    }
+
+    // Token-only delegated Admin (Mummy) check for instant real-time list access
+    function isDelegatedAdminEmailToken() {
+      return isVerifiedEmailCaller() &&
+        request.auth.token.email.lower() == 'seemakatarasbd@gmail.com';
+    }
+
+    // Token-only combined operator check (safe for allow list: zero DB lookups)
+    function isParlourAdminToken() {
+      return isSuperAdminToken() || isDelegatedAdminEmailToken();
     }
 
     // Denormalized authorized operator check for single-document get / update
@@ -62,18 +73,20 @@ service cloud.firestore {
     // Full Super Admin check for single-document get / write / delete operations
     function isAdmin() {
       return isSignedIn() && (
-        isParlourAdminToken() ||
+        isSuperAdminToken() ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
     // Delegated Simple Admin (Mummy) check for single-document writes (NEVER used in allow list)
     function isDelegatedAdminCaller() {
-      return isVerifiedEmailCaller() &&
+      return isDelegatedAdminEmailToken() || (
+        isVerifiedEmailCaller() &&
         exists(/databases/$(database)/documents/parlourSettings/parlour_main) &&
         'adminEmails' in get(/databases/$(database)/documents/parlourSettings/parlour_main).data &&
         get(/databases/$(database)/documents/parlourSettings/parlour_main).data.adminEmails is list &&
-        request.auth.token.email.lower() in get(/databases/$(database)/documents/parlourSettings/parlour_main).data.adminEmails;
+        request.auth.token.email.lower() in get(/databases/$(database)/documents/parlourSettings/parlour_main).data.adminEmails
+      );
     }
 
     function isAdminOrDelegatedAdmin() {
@@ -134,7 +147,7 @@ service cloud.firestore {
         (data.originalPrice is int || data.originalPrice is float) && data.originalPrice >= 1 && data.originalPrice <= 500000 &&
         (data.rating is int || data.rating is float) && data.rating >= 0 && data.rating <= 5 &&
         data.reviewsCount is int && data.reviewsCount >= 0 && data.reviewsCount <= 1000000 &&
-        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 220000)) &&
         (!('numericId' in data) || (data.numericId is int && data.numericId >= 0)) &&
         data.eligibleStaffIds is list && data.eligibleStaffIds.size() <= 20 &&
         (data.eligibleStaffIds.size() == 0 || data.eligibleStaffIds[0] is int) &&
@@ -237,6 +250,8 @@ service cloud.firestore {
         data.businessHours is string && data.businessHours.size() >= 1 && data.businessHours.size() <= 80 &&
         data.whatsappNumber is string && data.whatsappNumber.size() <= 30 &&
         data.simpleAdminName is string && data.simpleAdminName.size() >= 1 && data.simpleAdminName.size() <= 80 &&
+        (!('adminKey' in data) || (data.adminKey is string && data.adminKey.size() <= 40)) &&
+        (!('superAdminKey' in data) || (data.superAdminKey is string && data.superAdminKey.size() <= 40)) &&
         data.isSimpleAdminEnabled is bool &&
         (!('isPinTestingEnabled' in data) || data.isPinTestingEnabled is bool) &&
         (!('adminLoginPhone' in data) || (data.adminLoginPhone is string && data.adminLoginPhone.size() <= 15)) &&
@@ -248,6 +263,20 @@ service cloud.firestore {
         isValidEmailList(data.adminEmails, 10) &&
         (!('aboutBio' in data) || (data.aboutBio is string && data.aboutBio.size() <= 600)) &&
         (!('parlourAddress' in data) || (data.parlourAddress is string && data.parlourAddress.size() <= 250)) &&
+        (!('parlourMapsUrl' in data) || (data.parlourMapsUrl is string && data.parlourMapsUrl.size() <= 500)) &&
+        (!('googleBusinessEmail' in data) || (data.googleBusinessEmail is string && data.googleBusinessEmail.size() <= 120)) &&
+        (!('googleBusinessProfileUrl' in data) || (data.googleBusinessProfileUrl is string && data.googleBusinessProfileUrl.size() <= 500)) &&
+        (!('googleReviewUrl' in data) || (data.googleReviewUrl is string && data.googleReviewUrl.size() <= 500)) &&
+        (!('enableGoogleReviewPrompt' in data) || data.enableGoogleReviewPrompt is bool) &&
+        (!('isGoogleBusinessLinked' in data) || data.isGoogleBusinessLinked is bool) &&
+        (!('parlourUpiId' in data) || (data.parlourUpiId is string && data.parlourUpiId.size() <= 100)) &&
+        (!('appDownloadUrl' in data) || (data.appDownloadUrl is string && data.appDownloadUrl.size() <= 500)) &&
+        (!('brandLogoBase64' in data) || (data.brandLogoBase64 is string && data.brandLogoBase64.size() <= 220000)) &&
+        (!('brandBannerBase64' in data) || (data.brandBannerBase64 is string && data.brandBannerBase64.size() <= 300000)) &&
+        (!('instagramUrl' in data) || (data.instagramUrl is string && data.instagramUrl.size() <= 300)) &&
+        (!('facebookUrl' in data) || (data.facebookUrl is string && data.facebookUrl.size() <= 300)) &&
+        (!('websiteUrl' in data) || (data.websiteUrl is string && data.websiteUrl.size() <= 300)) &&
+        (!('themeAccentHex' in data) || (data.themeAccentHex is string && data.themeAccentHex.size() <= 16)) &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -682,7 +711,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(settingsId) && settingsId == 'parlour_main';
       allow list: if false;
 
-      allow create, update: if isSignedIn() &&
+      allow create: if isSignedIn() &&
         isValidId(settingsId) &&
         settingsId == 'parlour_main' &&
         isAdmin() &&
@@ -694,12 +723,57 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'parlourName', 'businessHours', 'whatsappNumber', 'simpleAdminName',
+          'adminKey', 'superAdminKey',
           'isSimpleAdminEnabled', 'isPinTestingEnabled',
           'adminLoginPhone', 'adminPasswordHash',
           'superAdminLoginPhone', 'superAdminPasswordHash',
           'allowAdminCancelBooking', 'allowAdminCollectPayment',
-          'adminEmails', 'aboutBio', 'parlourAddress', 'updatedAt'
+          'adminEmails', 'aboutBio', 'parlourAddress', 'parlourMapsUrl',
+          'googleBusinessEmail', 'googleBusinessProfileUrl', 'googleReviewUrl',
+          'enableGoogleReviewPrompt', 'isGoogleBusinessLinked',
+          'parlourUpiId', 'appDownloadUrl',
+          'brandLogoBase64', 'brandBannerBase64',
+          'instagramUrl', 'facebookUrl', 'websiteUrl', 'themeAccentHex',
+          'updatedAt'
         ]);
+
+      allow update: if isSignedIn() &&
+        isValidId(settingsId) &&
+        settingsId == 'parlour_main' &&
+        isValidParlourSettings(incoming()) &&
+        (
+          (
+            isAdmin() &&
+            incoming().keys().hasOnly([
+              'parlourName', 'businessHours', 'whatsappNumber', 'simpleAdminName',
+              'adminKey', 'superAdminKey',
+              'isSimpleAdminEnabled', 'isPinTestingEnabled',
+              'adminLoginPhone', 'adminPasswordHash',
+              'superAdminLoginPhone', 'superAdminPasswordHash',
+              'allowAdminCancelBooking', 'allowAdminCollectPayment',
+              'adminEmails', 'aboutBio', 'parlourAddress', 'parlourMapsUrl',
+              'googleBusinessEmail', 'googleBusinessProfileUrl', 'googleReviewUrl',
+              'enableGoogleReviewPrompt', 'isGoogleBusinessLinked',
+              'parlourUpiId', 'appDownloadUrl',
+              'brandLogoBase64', 'brandBannerBase64',
+              'instagramUrl', 'facebookUrl', 'websiteUrl', 'themeAccentHex',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            isDelegatedAdminCaller() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'parlourName', 'businessHours', 'whatsappNumber', 'simpleAdminName',
+              'aboutBio', 'parlourAddress', 'parlourMapsUrl',
+              'googleBusinessEmail', 'googleBusinessProfileUrl', 'googleReviewUrl',
+              'enableGoogleReviewPrompt', 'isGoogleBusinessLinked',
+              'parlourUpiId', 'appDownloadUrl',
+              'brandLogoBase64', 'brandBannerBase64',
+              'instagramUrl', 'facebookUrl', 'websiteUrl', 'themeAccentHex',
+              'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if false;
     }

@@ -57,7 +57,7 @@ fun resolveServiceImageRes(service: ServiceItem): Int {
         service.category.contains("Skin", ignoreCase = true) -> R.drawable.img_product_skincare
         service.category.contains("Wax", ignoreCase = true) -> R.drawable.img_cat_waxing
         service.category.contains("Makeup", ignoreCase = true) -> R.drawable.img_product_makeup
-        service.category.contains("Mehndi", ignoreCase = true) || service.category.contains("Mehandi", ignoreCase = true) -> R.drawable.bridal_look_4
+        service.category.contains("Mehndi", ignoreCase = true) || service.category.contains("Mehandi", ignoreCase = true) -> R.drawable.img_cat_mehndi
         service.category.contains("Nail", ignoreCase = true) -> R.drawable.img_cat_nails
         service.category.contains("Spa", ignoreCase = true) -> R.drawable.img_cat_spa_more
         else -> R.drawable.img_cat_haircare
@@ -136,8 +136,8 @@ fun ServiceCard(
                         .clickable { (onImageClick ?: onClick).invoke(service) }
                         .testTag("service_image_${service.id}")
                 ) {
-                    Image(
-                        painter = painterResource(id = resolveServiceImageRes(service)),
+                    ServiceThumbnailImage(
+                        service = service,
                         contentDescription = "View ${service.name} full image",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

@@ -62,6 +62,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -619,7 +620,7 @@ class ParlourRepository private constructor() {
     private fun collectAuthorizedOperatorEmails(extraStaffEmail: String? = null): List<String> {
         val adminEmails = _parlourSettings.value.adminEmails
         val staffEmails = _staffList.value.filter { it.isApproved }.map { it.email }
-        return (adminEmails + staffEmails + listOfNotNull(extraStaffEmail))
+        return (com.example.data.firebase.DEFAULT_ADMIN_EMAILS + adminEmails + staffEmails + listOfNotNull(extraStaffEmail))
             .map { it.trim().lowercase(Locale.US) }
             .filter { it.contains("@") && it.length >= 5 }
             .distinct()
@@ -709,6 +710,7 @@ class ParlourRepository private constructor() {
                     val merged = mergeBookings(cloudBookings = liveBookings, localBookings = _bookings.value)
                     _bookings.value = merged
                     _isFirestoreSyncActive.value = true
+                    _firestoreSyncError.value = null
                     persistBookings()
                 }
         }
@@ -1273,7 +1275,117 @@ class ParlourRepository private constructor() {
             details = if (clean.isBlank()) "App download link cleared" else "Updated customer app download QR link"
         )
         prependAuditEntryLocally(auditEntry)
+        val ds = firestoreDataSource
+        if (ds != null) {
+            firestoreScope?.launch {
+                val res = ds.saveParlourBrandSettings(updated, auditEntry)
+                if (res.isFailure) {
+                    _firestoreSyncError.value = extractFriendlyError(
+                        res.exceptionOrNull() ?: Exception("App download QR sync failed")
+                    )
+                }
+            }
+        }
         return Result.success(clean)
+    }
+
+    fun updateBrandSettings(
+        parlourName: String? = null,
+        simpleAdminName: String? = null,
+        aboutBio: String? = null,
+        businessHours: String? = null,
+        whatsappNumber: String? = null,
+        parlourAddress: String? = null,
+        parlourMapsUrl: String? = null,
+        googleBusinessEmail: String? = null,
+        googleBusinessProfileUrl: String? = null,
+        googleReviewUrl: String? = null,
+        instagramUrl: String? = null,
+        facebookUrl: String? = null,
+        websiteUrl: String? = null,
+        themeAccentHex: String? = null,
+        brandLogoBase64: String? = null,
+        brandBannerBase64: String? = null,
+        parlourUpiId: String? = null,
+        appDownloadUrl: String? = null,
+        enableGoogleReviewPrompt: Boolean? = null,
+        actorRole: String = currentActorLabel()
+    ): Result<ParlourSettings> {
+        val current = _parlourSettings.value
+        val cleanUpi = parlourUpiId?.trim()
+        val resolvedUpi = when {
+            cleanUpi == null -> current.parlourUpiId
+            cleanUpi.isBlank() -> current.parlourUpiId
+            com.example.payments.UpiPaymentHelper.isValidUpiId(cleanUpi) -> cleanUpi
+            else -> return Result.failure(Exception("Valid UPI ID daalein (jaise khushibeautyparlour@upi)"))
+        }
+        val cleanDownloadUrl = appDownloadUrl?.trim()
+        if (!cleanDownloadUrl.isNullOrBlank() &&
+            !com.example.ui.components.AppDownloadQrHelper.isValidDownloadUrl(cleanDownloadUrl)
+        ) {
+            return Result.failure(Exception("Valid https:// app download link daalein"))
+        }
+        val resolvedGbpEmail = googleBusinessEmail?.trim()?.lowercase(Locale.US)
+            ?.ifBlank { current.googleBusinessEmail } ?: current.googleBusinessEmail
+        val resolvedGbpProfile = googleBusinessProfileUrl?.trim() ?: current.googleBusinessProfileUrl
+        val resolvedGbpReview = googleReviewUrl?.trim() ?: current.googleReviewUrl
+        val updated = current.copy(
+            parlourName = parlourName?.trim()?.ifBlank { current.parlourName } ?: current.parlourName,
+            simpleAdminName = simpleAdminName?.trim()?.ifBlank { current.simpleAdminName } ?: current.simpleAdminName,
+            aboutBio = aboutBio?.trim() ?: current.aboutBio,
+            businessHours = businessHours?.trim()?.ifBlank { current.businessHours } ?: current.businessHours,
+            whatsappNumber = whatsappNumber?.trim() ?: current.whatsappNumber,
+            parlourAddress = parlourAddress?.trim() ?: current.parlourAddress,
+            parlourMapsUrl = parlourMapsUrl?.trim() ?: current.parlourMapsUrl,
+            googleBusinessEmail = resolvedGbpEmail,
+            googleBusinessProfileUrl = resolvedGbpProfile,
+            googleReviewUrl = resolvedGbpReview,
+            instagramUrl = instagramUrl?.trim() ?: current.instagramUrl,
+            facebookUrl = facebookUrl?.trim() ?: current.facebookUrl,
+            websiteUrl = websiteUrl?.trim() ?: current.websiteUrl,
+            themeAccentHex = themeAccentHex?.trim()?.ifBlank { current.themeAccentHex } ?: current.themeAccentHex,
+            brandLogoBase64 = brandLogoBase64 ?: current.brandLogoBase64,
+            brandBannerBase64 = brandBannerBase64 ?: current.brandBannerBase64,
+            parlourUpiId = resolvedUpi,
+            appDownloadUrl = cleanDownloadUrl ?: current.appDownloadUrl,
+            enableGoogleReviewPrompt = enableGoogleReviewPrompt ?: current.enableGoogleReviewPrompt,
+            isGoogleBusinessLinked = current.isGoogleBusinessLinked ||
+                resolvedGbpProfile.isNotBlank() || resolvedGbpReview.isNotBlank(),
+            adminEmails = (com.example.data.firebase.DEFAULT_ADMIN_EMAILS + current.adminEmails)
+                .map { it.trim().lowercase(Locale.US) }
+                .filter { it.contains("@") }
+                .distinct()
+                .take(10)
+        )
+        _parlourSettings.value = updated
+        syncSalonFromSettings(updated)
+        persistSettings()
+        val auditEntry = buildAuditEntry(
+            actionType = "BRAND_SETTINGS_UPDATED",
+            actorRole = actorRole,
+            title = "Brand & Parlour Settings Updated",
+            details = "${updated.parlourName} • ${updated.businessHours} • ${updated.whatsappNumber}"
+        )
+        prependAuditEntryLocally(auditEntry)
+        val ds = firestoreDataSource
+        if (ds != null) {
+            firestoreScope?.launch {
+                val res = ds.saveParlourBrandSettings(updated, auditEntry)
+                if (res.isFailure) {
+                    _firestoreSyncError.value = extractFriendlyError(
+                        res.exceptionOrNull() ?: Exception("Brand settings sync failed")
+                    )
+                } else {
+                    _firestoreSyncError.value = null
+                }
+            }
+        }
+        return Result.success(updated)
+    }
+
+    fun refreshLiveSync() {
+        _firestoreSyncError.value = null
+        restartRoleScopedFirestoreListeners()
     }
 
     fun setRole(role: UserRole) {
@@ -1792,7 +1904,8 @@ class ParlourRepository private constructor() {
     suspend fun getAvailableSlotsForDate(
         dateStr: String,
         staffId: Long?,
-        serviceDurationMinutes: Int
+        serviceDurationMinutes: Int,
+        nowCalendar: Calendar? = null
     ): List<TimeSlot> {
         val slotTimes = mutableListOf<Pair<String, Int>>()
         for (totalMins in 600..1200 step 15) {
@@ -1808,18 +1921,33 @@ class ParlourRepository private constructor() {
             slotTimes.add(label to totalMins)
         }
 
+        val cal = nowCalendar ?: Calendar.getInstance()
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+        val isToday = dateStr.trim() == todayStr
+        val currentMins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val presentSlotStartMins = (currentMins / 15) * 15
+
         val activeBookings = _bookings.value.filter {
             it.status != BookingStatus.CANCELLED &&
                 it.date == dateStr &&
                 (staffId == null || it.staffId == staffId || it.staffId == 0L)
         }
 
-        return slotTimes.map { (text, startMins) ->
+        return slotTimes.mapNotNull { (text, startMins) ->
             val endMins = startMins + serviceDurationMinutes.coerceAtLeast(15)
             val isOverlapping = activeBookings.any { booking ->
                 val bookingStart = parseSlotToMinutes(booking.timeSlot)
                 val bookingEnd = bookingStart + booking.serviceDurationMinutes.coerceAtLeast(15)
                 (startMins < bookingEnd) && (endMins > bookingStart)
+            }
+
+            if (isToday) {
+                when {
+                    // Strictly hide all past slots from today
+                    startMins < presentSlotStartMins -> return@mapNotNull null
+                    // Present slot (currently ongoing): show ONLY if available
+                    startMins == presentSlotStartMins && isOverlapping -> return@mapNotNull null
+                }
             }
 
             TimeSlot(
@@ -2846,7 +2974,7 @@ class ParlourRepository private constructor() {
                 monthlyCommission = 5460.0,
                 status = "Active",
                 ownerName = "Garv Katara",
-                ownerEmail = "kataragarv899@gmail.com"
+                ownerEmail = "kataragarv388@gmail.com"
             ),
             Salon(
                 id = 3L,
@@ -3122,7 +3250,7 @@ class ParlourRepository private constructor() {
                 isPopular = true,
                 isTrending = true,
                 inclusions = listOf("100% organic Sojat henna", "Essential oil sealant", "Both palms & forearms", "Custom bridal initials"),
-                imageRes = R.drawable.bridal_look_4
+                imageRes = R.drawable.img_cat_mehndi
             ),
             ServiceItem(
                 id = 108L,
@@ -3179,8 +3307,9 @@ class ParlourRepository private constructor() {
         val defaultCustomers = listOf(
             Customer(
                 id = 1L,
+                customerKey = "CUST-0001",
                 fullName = "Garv Katara",
-                email = "kataragarv899@gmail.com",
+                email = "kataragarv388@gmail.com",
                 phone = "9410448040",
                 address = "Kunjalpur, Hathras, UP",
                 gender = "Male",
@@ -5008,7 +5137,8 @@ class ParlourRepository private constructor() {
         price: Double,
         durationMinutes: Int,
         description: String,
-        actorRole: String = "Admin"
+        actorRole: String = "Admin",
+        imageUrl: String = ""
     ): ServiceItem? {
         val cleanName = name.trim()
         if (cleanName.isBlank() || price <= 0.0) return null
@@ -5022,6 +5152,7 @@ class ParlourRepository private constructor() {
             durationMinutes = durationMinutes.coerceIn(15, 240),
             price = price,
             originalPrice = kotlin.math.round(price * 1.15),
+            imageUrl = imageUrl.trim(),
             eligibleStaffIds = listOf(staffId),
             isPopular = true
         )
@@ -5199,7 +5330,7 @@ class ParlourRepository private constructor() {
         val ds = firestoreDataSource
         if (ds != null) {
             firestoreScope?.launch {
-                val res = ds.saveParlourSettings(updated, auditEntry)
+                val res = ds.saveParlourBrandSettings(updated, auditEntry)
                 if (res.isFailure) {
                     _firestoreSyncError.value = extractFriendlyError(
                         res.exceptionOrNull() ?: Exception("Google Business settings sync failed")

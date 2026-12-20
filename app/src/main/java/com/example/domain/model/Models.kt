@@ -325,19 +325,27 @@ data class ParlourSettings(
     val superAdminPasswordHash: String = "",
     val isSimpleAdminEnabled: Boolean = true,
     val simpleAdminName: String = "Mummy (Admin)",
+    val adminKey: String = "ADM-0001",
+    val superAdminKey: String = "SADM-0001",
     val allowAdminCancelBooking: Boolean = true,
     val allowAdminCollectPayment: Boolean = true,
-    val adminEmails: List<String> = listOf("kataragarv899@gmail.com"),
+    val adminEmails: List<String> = listOf("kataragarv388@gmail.com", "seemakatarasbd@gmail.com"),
     val aboutBio: String = "Welcome to Khushi Beauty Parlour — trusted bridal makeup, HD/airbrush glam, intricate mehndi, hair styling & luxury skincare crafted with love.",
     val parlourAddress: String = "Khushi Beauty Parlour, Hathras, Uttar Pradesh",
     val parlourMapsUrl: String = "",
-    val googleBusinessEmail: String = "kataragarv899@gmail.com",
+    val googleBusinessEmail: String = "kataragarv388@gmail.com",
     val googleBusinessProfileUrl: String = "",
     val googleReviewUrl: String = "",
     val enableGoogleReviewPrompt: Boolean = true,
     val isGoogleBusinessLinked: Boolean = false,
     val parlourUpiId: String = "khushibeautyparlour@upi",
-    val appDownloadUrl: String = ""
+    val appDownloadUrl: String = "",
+    val brandLogoBase64: String = "",
+    val brandBannerBase64: String = "",
+    val instagramUrl: String = "",
+    val facebookUrl: String = "",
+    val websiteUrl: String = "",
+    val themeAccentHex: String = "#C2185B"
 )
 
 data class GalleryPhoto(

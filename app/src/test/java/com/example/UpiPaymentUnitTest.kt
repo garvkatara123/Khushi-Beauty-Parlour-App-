@@ -162,6 +162,44 @@ class UpiPaymentUnitTest {
         val parsed = parseBookingNotesMetadata(confirmed.notes)
         assertEquals("499887766554", parsed.upiTransactionRef)
         assertEquals("ananya@okhdfcbank", parsed.payerUpiId)
+
+        // Instant notification dispatched to Customer, Admin & Staff
+        val customerNotifs = repo.getNotificationsForRole(com.example.domain.model.UserRole.CUSTOMER)
+        assertTrue(customerNotifs.any { it.bookingId == confirmed.id && it.title.contains("Booking Confirmed") })
+    }
+
+    @Test
+    fun upiPaymentSession_neverBooksOnFailureCancelledOrSubmitted() = runTest {
+        val repo = ParlourRepository.getInstance()
+        val vm = ParlourViewModel(repo)
+        val firstService = repo.services.value.first { !repo.isMehndiService(it) }
+        vm.ensureServiceSelected(firstService)
+        vm.setSelectedSlot("04:00 PM")
+        vm.setSelectedPaymentMethod(PaymentMethod.UPI)
+
+        val startTime = 1_700_000_000_000L
+        assertTrue(vm.startUpiPaymentSession(nowMillis = startTime))
+        val bookingsBefore = repo.bookings.value.size
+
+        // 1. SUBMITTED -> pending, must NOT create booking
+        vm.handleUpiIntentResult("Status=SUBMITTED&txnId=TXNPENDING1", nowMillis = startTime + 10_000L)
+        advanceUntilIdle()
+        assertEquals(UpiSessionStatus.AWAITING_PAYMENT, vm.upiPaymentSession.value?.status)
+        assertEquals(bookingsBefore, repo.bookings.value.size)
+
+        // 2. CANCELLED -> failed/not completed, must NOT create booking
+        vm.handleUpiIntentResult(null, nowMillis = startTime + 20_000L)
+        advanceUntilIdle()
+        assertEquals(UpiSessionStatus.FAILED_PAYMENT, vm.upiPaymentSession.value?.status)
+        assertEquals(bookingsBefore, repo.bookings.value.size)
+
+        // 3. FAILURE -> records failed payment, must NOT create booking
+        vm.handleUpiIntentResult("Status=FAILURE&responseCode=ZM", nowMillis = startTime + 30_000L)
+        advanceUntilIdle()
+        assertEquals(UpiSessionStatus.FAILED_PAYMENT, vm.upiPaymentSession.value?.status)
+        assertEquals(bookingsBefore, repo.bookings.value.size)
+        val sessionId = vm.upiPaymentSession.value!!.sessionId
+        assertTrue(repo.payments.value.any { it.paymentStatus == PaymentStatus.FAILED && it.transactionId == sessionId })
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.example.domain.model.AiLook
 import com.example.domain.model.MehndiDesign
 import com.example.domain.model.OfferCoupon
 import com.example.domain.model.RewardOffer
+import com.example.domain.model.displayUniqueId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -1027,9 +1028,9 @@ class CustomerFeaturesUnitTest {
         assertEquals(originalJoinDate, updated.createdAt)
 
         // 3. Connected cloud email persists across app reload (attachStorage)
-        storage.saveConnectedCloudEmail("kataragarv899@gmail.com")
+        storage.saveConnectedCloudEmail("kataragarv388@gmail.com")
         repo.attachStorage(storage)
-        assertEquals("kataragarv899@gmail.com", repo.cloudUserEmail.value)
+        assertEquals("kataragarv388@gmail.com", repo.cloudUserEmail.value)
     }
 
     @Test
@@ -1040,7 +1041,7 @@ class CustomerFeaturesUnitTest {
             customerKey = "",
             fullName = "Garv Katara",
             phone = "9410448040",
-            email = "kataragarv899@gmail.com",
+            email = "kataragarv388@gmail.com",
             createdAt = "2026-01-05",
             accountStatus = "ACTIVE"
         )
@@ -1049,7 +1050,7 @@ class CustomerFeaturesUnitTest {
             customerKey = "CUST_uid123",
             fullName = "Garv Katara",
             phone = "+91 9410448040",
-            email = "kataragarv899@gmail.com",
+            email = "kataragarv388@gmail.com",
             address = "Hathras",
             createdAt = "2026-01-05",
             accountStatus = "ACTIVE"
@@ -1156,7 +1157,7 @@ class CustomerFeaturesUnitTest {
         // 3. Google Business Profile settings + synced Google review persistence
         val origSettings = repo.parlourSettings.value
         repo.updateGoogleBusinessIntegration(
-            googleBusinessEmail = "kataragarv899@gmail.com",
+            googleBusinessEmail = "kataragarv388@gmail.com",
             googleBusinessProfileUrl = "https://g.page/r/khushi-beauty-parlour",
             googleReviewUrl = "https://g.page/r/khushi-beauty-parlour/review",
             parlourAddress = "Main Market, Near Clock Tower, Hathras",
@@ -1165,7 +1166,7 @@ class CustomerFeaturesUnitTest {
             isGoogleBusinessLinked = true,
             actorRole = "Admin"
         )
-        assertEquals("kataragarv899@gmail.com", repo.parlourSettings.value.googleBusinessEmail)
+        assertEquals("kataragarv388@gmail.com", repo.parlourSettings.value.googleBusinessEmail)
         assertTrue(repo.parlourSettings.value.isGoogleBusinessLinked)
         assertEquals("Main Market, Near Clock Tower, Hathras", repo.parlourSettings.value.parlourAddress)
 
@@ -1452,6 +1453,164 @@ class CustomerFeaturesUnitTest {
             listOf(8103L, 8104L),
             com.example.ui.screens.salon.filterAdminDeskBookings(allBookings, "Completed", tomorrow).map { it.id }
         )
+    }
+
+    @Test
+    fun testUniqueEntityIdsAdminEmailsAndBrandSettings() {
+        val customer = com.example.domain.model.Customer(
+            id = 7L,
+            fullName = "Ananya Verma",
+            email = "ananya@test.com",
+            phone = "9876543210",
+            accountStatus = "ACTIVE",
+            createdAt = "2026-12-19"
+        )
+        val staff = com.example.domain.model.StaffMember(
+            id = 12L,
+            fullName = "Kavita Sharma",
+            phone = "9123456780",
+            email = "kavita@test.com",
+            specialization = "Bridal Makeup",
+            experienceYears = 6,
+            isApproved = true
+        )
+        val defaults = com.example.domain.model.ParlourSettings()
+        assertEquals("CUST-0007", customer.displayUniqueId())
+        assertEquals("STAFF-0012", staff.displayUniqueId())
+        assertEquals("ADM-0001", defaults.adminKey)
+        assertEquals("SADM-0001", defaults.superAdminKey)
+        assertTrue(defaults.adminEmails.contains("kataragarv388@gmail.com"))
+        assertTrue(defaults.adminEmails.contains("seemakatarasbd@gmail.com"))
+        assertEquals("kataragarv388@gmail.com", defaults.googleBusinessEmail)
+
+        val repo = com.example.data.repository.ParlourRepository.getInstance()
+        val orig = repo.parlourSettings.value
+        val brandRes = repo.updateBrandSettings(
+            parlourName = "Khushi Beauty Parlour Studio",
+            businessHours = "9:30 AM - 8:30 PM",
+            instagramUrl = "https://instagram.com/khushibeautyparlour",
+            parlourUpiId = "khushibeauty@ybl",
+            actorRole = "Admin"
+        )
+        assertTrue(brandRes.isSuccess)
+        assertEquals("Khushi Beauty Parlour Studio", repo.parlourSettings.value.parlourName)
+        assertEquals("9:30 AM - 8:30 PM", repo.parlourSettings.value.businessHours)
+        assertEquals("https://instagram.com/khushibeautyparlour", repo.parlourSettings.value.instagramUrl)
+        assertEquals("khushibeauty@ybl", repo.parlourSettings.value.parlourUpiId)
+        assertTrue(repo.parlourSettings.value.adminEmails.contains("seemakatarasbd@gmail.com"))
+
+        // Restore original settings
+        repo.updateBrandSettings(
+            parlourName = orig.parlourName,
+            businessHours = orig.businessHours,
+            instagramUrl = orig.instagramUrl,
+            parlourUpiId = orig.parlourUpiId,
+            actorRole = "Admin"
+        )
+    }
+
+    @Test
+    fun testTodayPastSlotsHiddenAndPresentSlotOnlyIfAvailable() = kotlinx.coroutines.runBlocking {
+        val repo = com.example.data.repository.ParlourRepository.getInstance()
+        val nowCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 19, 12, 8, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val todayKey = "2026-12-19"
+        val tomorrowKey = "2026-12-20"
+
+        // 1. When 12:08 PM and 12:00 PM is free -> 12:00 PM IS included, nothing before 12:00 PM is included
+        val freeTodaySlots = repo.getAvailableSlotsForDate(
+            dateStr = todayKey,
+            staffId = null,
+            serviceDurationMinutes = 30,
+            nowCalendar = nowCal
+        )
+        assertTrue(freeTodaySlots.isNotEmpty())
+        assertTrue(freeTodaySlots.all { it.startTimeMinutes >= 720 }) // 12:00 PM == 720
+        assertFalse(freeTodaySlots.any { it.timeText == "11:45 AM" })
+        assertTrue(freeTodaySlots.any { it.timeText == "12:00 PM" && it.isAvailable })
+        assertTrue(freeTodaySlots.any { it.timeText == "12:15 PM" })
+
+        // 2. After parlour closes (08:30 PM) -> ZERO slots left for today, tomorrow starts at 10:00 AM
+        val lateCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 19, 20, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val lateTodaySlots = repo.getAvailableSlotsForDate(
+            dateStr = todayKey,
+            staffId = null,
+            serviceDurationMinutes = 30,
+            nowCalendar = lateCal
+        )
+        assertTrue(lateTodaySlots.isEmpty())
+
+        val tomorrowSlots = repo.getAvailableSlotsForDate(
+            dateStr = tomorrowKey,
+            staffId = null,
+            serviceDurationMinutes = 30,
+            nowCalendar = lateCal
+        )
+        assertEquals("10:00 AM", tomorrowSlots.first().timeText)
+
+        // 3. When present slot (12:00 PM) is booked/busy -> 12:00 PM MUST be hidden from today's list
+        val busySlotStaffId = repo.staffList.value.firstOrNull()?.id ?: 1L
+        val testService = (repo.services.value.firstOrNull { !it.category.equals("Mehndi", ignoreCase = true) }
+            ?: repo.services.value.first()).copy(durationMinutes = 30)
+        val bookedRes = repo.createMultiServiceBooking(
+            customerId = 1L,
+            services = listOf(testService),
+            staffId = busySlotStaffId,
+            date = todayKey,
+            timeSlot = "12:00 PM",
+            notes = "slot test",
+            paymentMethod = com.example.domain.model.PaymentMethod.CASH
+        )
+        assertTrue(bookedRes.isSuccess)
+        val afterBookingTodaySlots = repo.getAvailableSlotsForDate(
+            dateStr = todayKey,
+            staffId = busySlotStaffId,
+            serviceDurationMinutes = 30,
+            nowCalendar = nowCal
+        )
+        assertFalse(afterBookingTodaySlots.any { it.timeText == "12:00 PM" })
+        assertTrue(afterBookingTodaySlots.any { it.timeText == "12:30 PM" })
+    }
+
+    @Test
+    fun testOptionalServiceImageUrlPersistence() {
+        val repo = com.example.data.repository.ParlourRepository.getInstance()
+        val staffId = repo.staffList.value.firstOrNull()?.id ?: 1L
+        val sampleImg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD"
+
+        val withImage = repo.addServiceForStaff(
+            staffId = staffId,
+            name = "Test Royal Mehndi",
+            category = "Mehndi",
+            price = 1499.0,
+            durationMinutes = 60,
+            description = "Custom photo mehndi service",
+            actorRole = "Admin",
+            imageUrl = sampleImg
+        )
+        org.junit.Assert.assertNotNull(withImage)
+        assertEquals(sampleImg, repo.services.value.first { it.id == withImage!!.id }.imageUrl)
+
+        val withoutImage = repo.addServiceForStaff(
+            staffId = staffId,
+            name = "Test Simple Facial",
+            category = "Facial",
+            price = 799.0,
+            durationMinutes = 45,
+            description = "Optional image omitted",
+            actorRole = "Admin"
+        )
+        org.junit.Assert.assertNotNull(withoutImage)
+        assertEquals("", repo.services.value.first { it.id == withoutImage!!.id }.imageUrl)
+
+        // Clean up test services
+        repo.deleteService(withImage!!.id)
+        repo.deleteService(withoutImage!!.id)
     }
 }
 

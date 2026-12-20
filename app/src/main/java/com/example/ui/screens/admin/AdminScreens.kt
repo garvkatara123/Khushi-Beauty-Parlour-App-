@@ -1,7 +1,12 @@
 package com.example.ui.screens.admin
 
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +44,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Spa
@@ -67,13 +73,16 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -86,9 +95,13 @@ import com.example.domain.model.ServiceItem
 import com.example.domain.model.StaffMember
 import com.example.domain.model.StaffRequestStatus
 import com.example.domain.model.UserRole
+import com.example.domain.model.displayUniqueId
 import com.example.ui.components.CloudSyncBanner
 import com.example.ui.components.LuxurySalonBackground
 import com.example.ui.components.RoleProfileDialog
+import com.example.ui.components.ServiceThumbnailImage
+import com.example.ui.components.decodeServiceBase64Bitmap
+import com.example.ui.components.encodeServiceImageUriToBase64
 import com.example.ui.screens.customer.NotificationBellButton
 import com.example.ui.screens.customer.RoleNotificationsDialog
 import com.example.ui.screens.salon.DailyOperationsDeskContent
@@ -97,6 +110,7 @@ import com.example.ui.theme.RoseContainer
 import com.example.ui.theme.RosePrimary
 import com.example.ui.theme.SlotAvailableGreen
 import com.example.ui.viewmodel.ParlourViewModel
+import kotlinx.coroutines.launch
 
 private enum class SuperAdminTab(val label: String, val icon: ImageVector) {
     DAILY("Daily Desk", Icons.Default.Storefront),
@@ -394,6 +408,16 @@ fun ManageServicesAndPricingTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.padding(14.dp)
                 ) {
+                    ServiceThumbnailImage(
+                        service = service,
+                        contentDescription = service.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(RoseContainer)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(service.name, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = Color(0xFF1E1A1D))
                         Text(
@@ -447,7 +471,7 @@ fun ManageServicesAndPricingTab(
             initial = null,
             staffList = staffList,
             onDismiss = { showAddDialog = false },
-            onSave = { name, category, price, duration, desc, staffIds ->
+            onSave = { name, category, price, duration, desc, staffIds, imageUrl ->
                 viewModel.addService(
                     ServiceItem(
                         id = System.currentTimeMillis() % 100000L,
@@ -457,6 +481,7 @@ fun ManageServicesAndPricingTab(
                         durationMinutes = duration,
                         price = price,
                         originalPrice = price * 1.15,
+                        imageUrl = imageUrl,
                         isPopular = true,
                         eligibleStaffIds = staffIds.ifEmpty { staffList.map { it.id } }
                     )
@@ -472,7 +497,7 @@ fun ManageServicesAndPricingTab(
             initial = target,
             staffList = staffList,
             onDismiss = { editingService = null },
-            onSave = { name, category, price, duration, desc, staffIds ->
+            onSave = { name, category, price, duration, desc, staffIds, imageUrl ->
                 viewModel.updateService(
                     target.copy(
                         name = name,
@@ -480,6 +505,7 @@ fun ManageServicesAndPricingTab(
                         price = price,
                         durationMinutes = duration,
                         description = desc,
+                        imageUrl = imageUrl,
                         eligibleStaffIds = staffIds.ifEmpty { target.eligibleStaffIds }
                     )
                 )
@@ -487,6 +513,138 @@ fun ManageServicesAndPricingTab(
                 editingService = null
             }
         )
+    }
+}
+
+@Composable
+private fun OptionalServiceImagePickerRow(
+    imageUrl: String,
+    category: String,
+    onImageUrlChanged: (String) -> Unit,
+    testTagPrefix: String
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isProcessing by remember { mutableStateOf(false) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            isProcessing = true
+            scope.launch {
+                val encoded = encodeServiceImageUriToBase64(context, uri)
+                isProcessing = false
+                if (encoded != null) {
+                    onImageUrlChanged(encoded)
+                    Toast.makeText(context, "Service image ready!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Image too large ya invalid hai. Doosri image try karein.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val previewBitmap = remember(imageUrl) { decodeServiceBase64Bitmap(imageUrl) }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFFFFF6F9),
+        border = BorderStroke(1.dp, Color(0xFFF3CDD9)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(10.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(RoseContainer)
+            ) {
+                if (previewBitmap != null) {
+                    Image(
+                        bitmap = previewBitmap.asImageBitmap(),
+                        contentDescription = "Selected service image preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.PhotoCamera,
+                        contentDescription = "Optional service image",
+                        tint = RosePrimary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Service Image (Optional)",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1E1A1D)
+                )
+                Text(
+                    text = when {
+                        isProcessing -> "Processing photo..."
+                        imageUrl.isNotBlank() -> "Custom photo selected"
+                        else -> "Blank chhodenge to default $category photo dikhegi"
+                    },
+                    fontSize = 10.5.sp,
+                    color = Color(0xFF7A6D72),
+                    maxLines = 2
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            imagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        enabled = !isProcessing,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, RosePrimary),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("${testTagPrefix}_pick_image_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PhotoLibrary,
+                            contentDescription = null,
+                            tint = RosePrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (imageUrl.isBlank()) "Add Image" else "Change",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = RosePrimary
+                        )
+                    }
+                    if (imageUrl.isNotBlank()) {
+                        TextButton(
+                            onClick = { onImageUrlChanged("") },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("${testTagPrefix}_remove_image_button")
+                        ) {
+                            Text(
+                                text = "Remove",
+                                fontSize = 11.5.sp,
+                                color = Color(0xFFC62828),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -501,7 +659,8 @@ private fun ServiceEditorDialog(
         price: Double,
         duration: Int,
         description: String,
-        eligibleStaffIds: List<Long>
+        eligibleStaffIds: List<Long>,
+        imageUrl: String
     ) -> Unit
 ) {
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
@@ -509,6 +668,7 @@ private fun ServiceEditorDialog(
     var priceText by remember { mutableStateOf(initial?.price?.toInt()?.toString().orEmpty()) }
     var durationText by remember { mutableStateOf(initial?.durationMinutes?.toString() ?: "45") }
     var description by remember { mutableStateOf(initial?.description.orEmpty()) }
+    var imageUrl by remember { mutableStateOf(initial?.imageUrl.orEmpty()) }
     var selectedStaffIds by remember {
         mutableStateOf(
             initial?.eligibleStaffIds?.toSet() ?: staffList.map { it.id }.toSet()
@@ -526,7 +686,7 @@ private fun ServiceEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 440.dp)
+                    .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 OutlinedTextField(
@@ -574,6 +734,12 @@ private fun ServiceEditorDialog(
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OptionalServiceImagePickerRow(
+                    imageUrl = imageUrl,
+                    category = category,
+                    onImageUrlChanged = { imageUrl = it },
+                    testTagPrefix = "service_editor"
+                )
                 if (staffList.isNotEmpty()) {
                     Text(
                         text = "Assign Staff for this Service:",
@@ -616,7 +782,8 @@ private fun ServiceEditorDialog(
                             p,
                             d,
                             description.trim().ifBlank { "Professional parlour service" },
-                            selectedStaffIds.toList()
+                            selectedStaffIds.toList(),
+                            imageUrl
                         )
                     }
                 },
@@ -761,6 +928,12 @@ fun ManageStaffAndServicesTab(
                             Column {
                                 Text(staff.fullName, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
                                 Text("${staff.specialization} • ${staff.phone}", fontSize = 12.sp, color = Color(0xFF7A6D72))
+                                Text(
+                                    text = "ID: ${staff.displayUniqueId()}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RosePrimary
+                                )
                             }
                         }
                         Surface(
@@ -988,6 +1161,7 @@ fun StaffServicesPriceDialog(
     var newSvcCategory by remember { mutableStateOf("Hair Care") }
     var newSvcPrice by remember { mutableStateOf("") }
     var newSvcDuration by remember { mutableStateOf("45") }
+    var newSvcImageUrl by remember { mutableStateOf("") }
     var quickPriceEditService by remember { mutableStateOf<ServiceItem?>(null) }
 
     val categories = listOf("Hair Care", "Makeup", "Mehndi", "Nails", "Skin Care", "Facial", "Spa", "Bridal")
@@ -1091,6 +1265,12 @@ fun StaffServicesPriceDialog(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+                            OptionalServiceImagePickerRow(
+                                imageUrl = newSvcImageUrl,
+                                category = newSvcCategory,
+                                onImageUrlChanged = { newSvcImageUrl = it },
+                                testTagPrefix = "staff_new_service"
+                            )
                             Button(
                                 onClick = {
                                     val price = newSvcPrice.toDoubleOrNull() ?: return@Button
@@ -1103,7 +1283,8 @@ fun StaffServicesPriceDialog(
                                             price = price,
                                             durationMinutes = mins,
                                             description = "Specialist service by ${staff.fullName}",
-                                            actorRole = actorRole
+                                            actorRole = actorRole,
+                                            imageUrl = newSvcImageUrl
                                         )
                                         Toast.makeText(
                                             context,
@@ -1112,6 +1293,7 @@ fun StaffServicesPriceDialog(
                                         ).show()
                                         newSvcName = ""
                                         newSvcPrice = ""
+                                        newSvcImageUrl = ""
                                         showNewServiceForm = false
                                     }
                                 },

@@ -223,7 +223,7 @@ fun GoogleBusinessProfileIntegrationCard(
                 value = gbpEmailInput,
                 onValueChange = { gbpEmailInput = it },
                 label = { Text("Google Business Admin Email") },
-                placeholder = { Text("kataragarv899@gmail.com") },
+                placeholder = { Text("kataragarv388@gmail.com") },
                 leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = Color(0xFF1565C0)) },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),

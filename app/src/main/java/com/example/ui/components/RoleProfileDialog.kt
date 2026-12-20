@@ -48,6 +48,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.model.UserRole
+import com.example.domain.model.displayAdminId
+import com.example.domain.model.displaySuperAdminId
+import com.example.domain.model.displayUniqueId
 import com.example.ui.theme.HotPinkAccent
 import com.example.ui.theme.RoseContainer
 import com.example.ui.theme.RoseGoldBorder
@@ -75,6 +78,8 @@ fun RoleProfileDialog(
     val isSyncActive by viewModel.isFirestoreSyncActive.collectAsState()
     val cloudEmail by viewModel.cloudUserEmail.collectAsState()
     val parlourSettings by viewModel.parlourSettings.collectAsState()
+    val currentCustomer by viewModel.currentCustomer.collectAsState()
+    val staffList by viewModel.staffList.collectAsState()
     var showAppQrDialog by remember { mutableStateOf(false) }
 
     val roleLabel = when (role) {
@@ -82,6 +87,18 @@ fun RoleProfileDialog(
         UserRole.SALON_OWNER -> "Admin Portal"
         UserRole.ADMIN -> "Super Admin Portal"
         UserRole.CUSTOMER -> "Customer Profile"
+    }
+
+    val uniqueRoleId = remember(role, parlourSettings, currentCustomer, staffList, displayName, phoneNumber) {
+        when (role) {
+            UserRole.ADMIN -> parlourSettings.displaySuperAdminId()
+            UserRole.SALON_OWNER -> parlourSettings.displayAdminId()
+            UserRole.CUSTOMER -> currentCustomer?.displayUniqueId() ?: "CUST-0001"
+            UserRole.STAFF -> staffList.firstOrNull {
+                (phoneNumber.isNotBlank() && it.phone.filter { c -> c.isDigit() }.takeLast(10) == phoneNumber.filter { c -> c.isDigit() }.takeLast(10)) ||
+                    it.fullName.equals(displayName, ignoreCase = true)
+            }?.displayUniqueId() ?: "STAFF-0001"
+        }
     }
 
     val resolvedEmail = cloudEmail?.takeIf { it.isNotBlank() }
@@ -144,6 +161,11 @@ fun RoleProfileDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                ProfileDetailRow(
+                    icon = Icons.Default.Badge,
+                    label = "Unique ID",
+                    value = uniqueRoleId
+                )
                 if (subtitle.isNotBlank()) {
                     ProfileDetailRow(
                         icon = Icons.Default.Badge,

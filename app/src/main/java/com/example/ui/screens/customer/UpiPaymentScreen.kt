@@ -8,6 +8,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,14 +38,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -78,7 +79,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,16 +88,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.domain.model.Booking
+import com.example.notifications.ParlourNotificationHelper
 import com.example.payments.UPI_PAYMENT_WINDOW_MILLIS
 import com.example.payments.UpiPaymentHelper
 import com.example.payments.UpiPaymentMode
 import com.example.payments.UpiSessionStatus
+import com.example.ui.components.AnimatedGreenSuccessTick
 import com.example.ui.components.LuxurySalonBackground
 import com.example.ui.theme.HotPinkAccent
-import com.example.ui.theme.RoseContainer
 import com.example.ui.theme.RoseGoldBorder
 import com.example.ui.theme.RosePrimary
-import com.example.ui.theme.SlotAvailableGreen
 import com.example.ui.theme.SoftPinkCreamCard
 import com.example.ui.viewmodel.ParlourViewModel
 import kotlinx.coroutines.delay
@@ -116,7 +116,6 @@ fun UpiPaymentScreen(
 
     var selectedMode by remember { mutableStateOf(UpiPaymentMode.QR_CODE) }
     var customerUpiInput by remember(session?.sessionId) { mutableStateOf(session?.customerUpiId.orEmpty()) }
-    var utrInput by remember(session?.sessionId) { mutableStateOf(session?.utrReference.orEmpty()) }
     var upiRequestBanner by remember(session?.sessionId) { mutableStateOf<String?>(null) }
     var localError by remember(session?.sessionId) { mutableStateOf<String?>(null) }
     var remainingMillis by remember(session?.sessionId) {
@@ -124,14 +123,23 @@ fun UpiPaymentScreen(
     }
 
     BackHandler {
-        viewModel.clearUpiPaymentSession()
-        onNavigateBack()
+        if (session?.status != UpiSessionStatus.PAID_CONFIRMED) {
+            viewModel.clearUpiPaymentSession()
+            onNavigateBack()
+        }
     }
 
-    // Automatically navigate to Booking Confirmation the instant payment confirms
-    LaunchedEffect(session?.status, session?.confirmedBooking) {
+    // On real UPI SUCCESS: fire instant phone notification, show aesthetic green tick fill, then navigate!
+    LaunchedEffect(session?.status, session?.confirmedBooking?.id) {
         val confirmed = session?.confirmedBooking
         if (session?.status == UpiSessionStatus.PAID_CONFIRMED && confirmed != null) {
+            ParlourNotificationHelper.showInstantNotification(
+                context = context,
+                notificationId = (confirmed.id.toInt() and 0x0FFFFFFF) + 5000,
+                title = "Payment Successful • Booking Confirmed!",
+                message = "₹${confirmed.amount.toInt()} paid via UPI. ${confirmed.serviceName} booked for ${confirmed.date} at ${confirmed.timeSlot} (#${confirmed.bookingRef})."
+            )
+            delay(1500L)
             onPaymentConfirmed(confirmed)
         }
     }
@@ -169,6 +177,7 @@ fun UpiPaymentScreen(
     }
 
     // Real Android UPI App Intent Launcher (GPay / PhonePe / Paytm / BHIM)
+    // Auto-books ONLY when UPI app returns Status=SUCCESS. Failure/cancel NEVER books.
     val upiAppLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -201,6 +210,102 @@ fun UpiPaymentScreen(
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text("Back to Booking Summary", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        return
+    }
+
+    // Aesthetic Green Circle Fill + Right Tick Confirmation State (instant on UPI SUCCESS)
+    val confirmedBooking = activeSession.confirmedBooking
+    if (activeSession.status == UpiSessionStatus.PAID_CONFIRMED && confirmedBooking != null) {
+        LuxurySalonBackground(modifier = modifier.fillMaxSize()) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(24.dp)
+            ) {
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn() + scaleIn(initialScale = 0.88f)
+                ) {
+                    Card(
+                        shape = RoundedCornerShape(28.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = BorderStroke(1.5.dp, Color(0xFFA5D6A7)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("upi_success_overlay_card")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp)
+                        ) {
+                            AnimatedGreenSuccessTick(size = 128.dp)
+                            Text(
+                                text = "Payment Successful!",
+                                fontSize = 23.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF1B5E20),
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Booking Confirmed Automatically",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF388E3C),
+                                textAlign = TextAlign.Center
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFFE8F5E9),
+                                border = BorderStroke(1.dp, Color(0xFF81C784))
+                            ) {
+                                Text(
+                                    text = "₹${confirmedBooking.amount.toInt()} PAID • #${confirmedBooking.bookingRef}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF1B5E20),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                            Text(
+                                text = "${confirmedBooking.serviceName}\n${confirmedBooking.date} • ${confirmedBooking.timeSlot}",
+                                fontSize = 13.sp,
+                                color = Color(0xFF4A3B40),
+                                textAlign = TextAlign.Center,
+                                lineHeight = 19.sp
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFFF3F8F4)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.NotificationsActive,
+                                        contentDescription = "Notification sent",
+                                        tint = Color(0xFF2E7D32),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Confirmation notification sent!",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF2E7D32)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -355,8 +460,37 @@ fun UpiPaymentScreen(
                     }
                 }
 
-                // EXPIRED -> Payment Failed State
-                if (isExpired) {
+                // PROCESSING state while booking auto-confirms after UPI SUCCESS
+                if (isProcessing) {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = BorderStroke(1.3.dp, Color(0xFF81C784)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(26.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color(0xFF2E7D32),
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Text(
+                                text = "Payment Verified! Booking Confirm Ho Rahi Hai...",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1B5E20),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else if (isExpired) {
+                    // EXPIRED -> Payment Failed State (NO Booking Created)
                     Card(
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -402,7 +536,6 @@ fun UpiPaymentScreen(
                                 onClick = {
                                     localError = null
                                     upiRequestBanner = null
-                                    utrInput = ""
                                     viewModel.retryUpiPaymentSession()
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = RosePrimary),
@@ -433,7 +566,7 @@ fun UpiPaymentScreen(
                         }
                     }
                 } else {
-                    // Payment Mode Toggle: [Scan QR Code] | [Enter Your UPI ID]
+                    // Payment Mode Toggle: [Scan QR Code] | [Your UPI ID]
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -463,7 +596,7 @@ fun UpiPaymentScreen(
                     }
 
                     if (selectedMode == UpiPaymentMode.QR_CODE) {
-                        // MODE 1: Dynamic Scannable UPI QR Code
+                        // MODE 1: Dynamic Scannable UPI QR Code + Instant Pay via UPI App
                         Card(
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -475,7 +608,7 @@ fun UpiPaymentScreen(
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.padding(18.dp)
                             ) {
                                 Text(
@@ -485,13 +618,12 @@ fun UpiPaymentScreen(
                                     color = Color(0xFF1E1A1D)
                                 )
                                 Text(
-                                    text = "GPay • PhonePe • Paytm • BHIM UPI se scan karein",
+                                    text = "GPay • PhonePe • Paytm • BHIM UPI se pay karein — payment successful hote hi booking automatic confirm ho jayegi.",
                                     fontSize = 12.sp,
                                     color = Color(0xFF7A6D72),
                                     textAlign = TextAlign.Center
                                 )
 
-                                // Crisp QR Code Container
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = Color.White,
@@ -501,7 +633,12 @@ fun UpiPaymentScreen(
                                         .padding(4.dp)
                                         .testTag("upi_qr_image_box")
                                 ) {
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(10.dp)
+                                    ) {
                                         if (qrBitmap != null) {
                                             Image(
                                                 bitmap = qrBitmap.asImageBitmap(),
@@ -519,7 +656,6 @@ fun UpiPaymentScreen(
                                     }
                                 }
 
-                                // Parlour UPI ID with Copy button
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = SoftPinkCreamCard,
@@ -567,7 +703,7 @@ fun UpiPaymentScreen(
                                     }
                                 }
 
-                                // Direct Launch UPI App on this Phone
+                                // Direct Launch UPI App -> Auto-Books strictly on SUCCESS
                                 Button(
                                     onClick = {
                                         if (viewModel.checkAndExpireUpiSessionIfTimedOut()) return@Button
@@ -576,7 +712,7 @@ fun UpiPaymentScreen(
                                             localError = null
                                             upiAppLauncher.launch(intent)
                                         } else {
-                                            localError = "Is phone me koi UPI app install nahi mila. Kisi dusre phone se upar ka QR code scan karein aur neeche 12-digit UTR daalkar confirm karein."
+                                            localError = "Is phone me koi UPI app install nahi mila. GPay / PhonePe / Paytm install karein aur Pay via UPI App use karein."
                                         }
                                     },
                                     enabled = !isProcessing,
@@ -584,7 +720,7 @@ fun UpiPaymentScreen(
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 50.dp)
+                                        .heightIn(min = 52.dp)
                                         .testTag("upi_open_app_button")
                                 ) {
                                     Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -592,7 +728,7 @@ fun UpiPaymentScreen(
                                     Text(
                                         text = "Pay ₹${activeSession.amount.toInt()} via UPI App",
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
+                                        fontSize = 14.5.sp
                                     )
                                 }
                             }
@@ -619,7 +755,7 @@ fun UpiPaymentScreen(
                                     color = Color(0xFF1E1A1D)
                                 )
                                 Text(
-                                    text = "Apni UPI ID daalein (jaise name@okhdfcbank ya mobile@ybl) aur request bhejkar apni UPI app me payment approve karein.",
+                                    text = "Apni UPI ID daalein (jaise name@okhdfcbank ya mobile@ybl). UPI app me payment successful hote hi booking automatically confirm ho jayegi.",
                                     fontSize = 12.sp,
                                     color = Color(0xFF6B5D62),
                                     lineHeight = 17.sp
@@ -662,7 +798,6 @@ fun UpiPaymentScreen(
                                     )
                                 }
 
-                                // Quick bank handle chips
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -701,11 +836,10 @@ fun UpiPaymentScreen(
                                         )
                                         if (intent != null) {
                                             localError = null
-                                            upiRequestBanner = "₹${activeSession.amount.toInt()} payment request opened for $cleanVpa. Approve payment in your UPI app to auto-confirm booking!"
+                                            upiRequestBanner = "₹${activeSession.amount.toInt()} payment request opened for $cleanVpa. Approve payment in your UPI app — success hote hi booking automatically confirm ho jayegi!"
                                             upiAppLauncher.launch(intent)
                                         } else {
-                                            upiRequestBanner = "Request ready for $cleanVpa -> ${activeSession.parlourUpiId} (₹${activeSession.amount.toInt()}). Apne UPI app me pay karke neeche 12-digit UTR daalkar instant confirm karein."
-                                            localError = null
+                                            localError = "Is phone me UPI app nahi mila. Kripya GPay / PhonePe / Paytm install karein."
                                         }
                                     },
                                     enabled = !isProcessing,
@@ -713,15 +847,15 @@ fun UpiPaymentScreen(
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 50.dp)
+                                        .heightIn(min = 52.dp)
                                         .testTag("upi_send_vpa_request_button")
                                 ) {
                                     Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Pay ₹${activeSession.amount.toInt()} with This UPI ID",
+                                        text = "Pay ₹${activeSession.amount.toInt()} via UPI App",
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
+                                        fontSize = 14.5.sp
                                     )
                                 }
 
@@ -745,122 +879,48 @@ fun UpiPaymentScreen(
                         }
                     }
 
-                    // Status / Feedback Message
+                    // Status / Error Feedback Message (strictly shows payment failure if cancelled/failed)
                     val feedbackMsg = localError ?: activeSession.statusMessage.takeIf { it.isNotBlank() }
                     if (!feedbackMsg.isNullOrBlank()) {
                         val isErrorFeedback = localError != null ||
                             activeSession.status == UpiSessionStatus.FAILED_PAYMENT ||
-                            feedbackMsg.contains("Valid 12-digit", ignoreCase = true) ||
+                            feedbackMsg.contains("fail", ignoreCase = true) ||
+                            feedbackMsg.contains("cancel", ignoreCase = true) ||
                             feedbackMsg.contains("sahi format", ignoreCase = true)
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (isErrorFeedback) Color(0xFFFFEBEE) else SoftPinkCreamCard,
                             border = BorderStroke(1.dp, if (isErrorFeedback) Color(0xFFEF9A9A) else RoseGoldBorder),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("upi_status_feedback_banner")
                         ) {
-                            Text(
-                                text = feedbackMsg,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isErrorFeedback) Color(0xFFB71C1C) else Color(0xFF4A3B40),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
-
-                    // UTR Verification Card (for QR scan on another phone or manual confirmation)
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = SoftPinkCreamCard.copy(alpha = 0.96f)),
-                        border = BorderStroke(1.2.dp, RoseGoldBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(16.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.VerifiedUser,
-                                    contentDescription = null,
-                                    tint = SlotAvailableGreen,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Spacer(modifier = Modifier.width(7.dp))
-                                Text(
-                                    text = "Payment Kar Diya? Verify & Confirm Booking",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF1E1A1D)
-                                )
-                            }
-                            Text(
-                                text = "Agar aapne QR code dusre phone se scan kiya hai, toh apni UPI receipt ka 12-digit UTR / Reference Number daalein — booking turant confirm ho jayegi.",
-                                fontSize = 12.sp,
-                                color = Color(0xFF6B5D62),
-                                lineHeight = 17.sp
-                            )
-                            OutlinedTextField(
-                                value = utrInput,
-                                onValueChange = {
-                                    utrInput = it.filter { ch -> ch.isLetterOrDigit() }.take(35)
-                                    localError = null
-                                },
-                                label = { Text("12-Digit UPI UTR / Reference Number") },
-                                placeholder = { Text("e.g. 412345678901") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Characters,
-                                    keyboardType = KeyboardType.Ascii
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = SlotAvailableGreen,
-                                    unfocusedBorderColor = RoseGoldBorder,
-                                    focusedContainerColor = Color.White,
-                                    unfocusedContainerColor = Color.White
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("upi_utr_input")
-                            )
-
-                            Button(
-                                onClick = {
-                                    localError = null
-                                    viewModel.confirmUpiPaymentWithUtr(
-                                        utrInput = utrInput,
-                                        payerUpiId = customerUpiInput
-                                    )
-                                },
-                                enabled = !isProcessing && !isExpired,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 50.dp)
-                                    .testTag("upi_verify_utr_button")
                             ) {
-                                if (isProcessing) {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        strokeWidth = 2.dp,
+                                if (isErrorFeedback) {
+                                    Icon(
+                                        imageVector = Icons.Default.ErrorOutline,
+                                        contentDescription = "Payment Not Completed",
+                                        tint = Color(0xFFC62828),
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Confirming Booking...", fontWeight = FontWeight.Bold)
-                                } else {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Verify Payment & Confirm Booking", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 }
+                                Text(
+                                    text = feedbackMsg,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isErrorFeedback) Color(0xFFB71C1C) else Color(0xFF4A3B40)
+                                )
                             }
                         }
                     }
 
                     HorizontalDivider(color = RoseGoldBorder.copy(alpha = 0.4f))
                     Text(
-                        text = "Txn Ref: ${activeSession.sessionId} • Secured NPCI UPI Payment",
+                        text = "Txn Ref: ${activeSession.sessionId} • Auto-confirms only on UPI SUCCESS",
                         fontSize = 11.sp,
                         color = Color(0xFF7D7075),
                         textAlign = TextAlign.Center,

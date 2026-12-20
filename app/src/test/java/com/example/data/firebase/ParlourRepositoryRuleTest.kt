@@ -421,7 +421,7 @@ class ParlourRepositoryRuleTest : FirestoreEmulatorTestBase() {
     private companion object {
         const val ALICE_EMAIL = "alice_parlour@test.com"
         const val BOB_EMAIL = "bob_parlour@test.com"
-        const val ADMIN_EMAIL = "kataragarv899@gmail.com"
+        const val ADMIN_EMAIL = "kataragarv388@gmail.com"
         const val DEFAULT_TIMEOUT_MS = 5000L
         const val FLOW_TIMEOUT_MS = 3000L
     }

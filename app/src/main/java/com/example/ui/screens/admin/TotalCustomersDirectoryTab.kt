@@ -84,6 +84,7 @@ import com.example.domain.model.Booking
 import com.example.domain.model.BookingStatus
 import com.example.domain.model.Customer
 import com.example.domain.model.PaymentStatus
+import com.example.domain.model.displayUniqueId
 import com.example.notifications.ParlourNotificationHelper
 import com.example.ui.theme.HotPinkAccent
 import com.example.ui.theme.RoseGoldBorder
@@ -700,12 +701,13 @@ private fun CustomerContactListRow(
                 )
                 Text(
                     text = buildString {
-                        append("Connected since ${row.joinDate}")
+                        append(row.customer.displayUniqueId())
+                        append("  •  Since ${row.joinDate}")
                         if (row.totalPaidAmount > 0) {
                             append("  •  ₹${row.totalPaidAmount.toInt()}")
                         }
                     },
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     color = Color(0xFF7A6D72),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -854,6 +856,12 @@ private fun CustomerContactDetailView(
                         .fillMaxWidth()
                         .padding(horizontal = 22.dp)
                 ) {
+                    DetailInfoRow(
+                        label = "Customer ID",
+                        value = row.customer.displayUniqueId(),
+                        valueColor = RosePrimary,
+                        onClick = null
+                    )
                     DetailInfoRow(
                         label = "Phone",
                         value = row.customer.phone.ifBlank { "Not added" },

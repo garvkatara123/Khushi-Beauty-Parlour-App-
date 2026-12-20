@@ -12,7 +12,7 @@ const ALICE_UID = "alice_customer_123";
 const BOB_UID = "bob_customer_456";
 const STAFF_UID = "sneha_staff_789";
 const ADMIN_UID = "admin_garv_001";
-const ADMIN_EMAIL = "kataragarv899@gmail.com";
+const ADMIN_EMAIL = "kataragarv388@gmail.com";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"

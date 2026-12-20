@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Spa
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -108,6 +109,7 @@ import com.example.domain.model.UserRole
 import com.example.ui.components.CloudSyncBanner
 import com.example.ui.components.LuxurySalonBackground
 import com.example.ui.components.RoleProfileDialog
+import com.example.ui.screens.admin.AdminSettingsTab
 import com.example.ui.screens.admin.BusinessGalleryManagementTab
 import com.example.ui.screens.admin.ManageServicesAndPricingTab
 import com.example.ui.screens.admin.ManageStaffAndServicesTab
@@ -127,7 +129,8 @@ private enum class AdminPortalTab(val label: String, val icon: ImageVector) {
     CUSTOMERS("Customers", Icons.Default.People),
     GALLERY("Business Gallery", Icons.Default.PhotoLibrary),
     SERVICES("Services & Price", Icons.Default.Spa),
-    STAFF("Staff & Services", Icons.Default.Group)
+    STAFF("Staff & Services", Icons.Default.Group),
+    SETTINGS("Settings", Icons.Default.Settings)
 }
 
 /**
@@ -328,6 +331,13 @@ fun SalonOwnerPortalScreen(
                     AdminPortalTab.STAFF -> ManageStaffAndServicesTab(
                         viewModel = viewModel,
                         actorRole = actorName
+                    )
+                    AdminPortalTab.SETTINGS -> AdminSettingsTab(
+                        viewModel = viewModel,
+                        actorRole = actorName,
+                        isSuperAdmin = false,
+                        onNavigateToStaff = { activeTab = AdminPortalTab.STAFF },
+                        onNavigateToServices = { activeTab = AdminPortalTab.SERVICES }
                     )
                 }
             }

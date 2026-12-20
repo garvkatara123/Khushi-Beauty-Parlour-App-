@@ -77,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import com.example.R
 import com.example.domain.model.BookingStatus
 import com.example.domain.model.UserRole
+import com.example.domain.model.displayUniqueId
 import com.example.notifications.ParlourNotificationHelper
 import com.example.ui.components.CloudSyncBanner
 import com.example.ui.components.LuxurySalonBackground
@@ -241,6 +242,23 @@ fun CustomerProfileScreen(
                             .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp)
                     ) {
                         Text(displayName, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF23191E))
+                        customer?.let { cust ->
+                            val custId = cust.displayUniqueId()
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SoftPinkCreamAlt,
+                                border = BorderStroke(1.dp, RoseGoldBorder.copy(alpha = 0.7f)),
+                                modifier = Modifier.padding(top = 4.dp)
+                            ) {
+                                Text(
+                                    text = "Customer ID: $custId",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HotPinkAccent,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Phone, contentDescription = null, tint = HotPinkAccent, modifier = Modifier.size(14.dp))
