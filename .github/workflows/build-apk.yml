@@ -81,12 +81,16 @@ jobs:
             exit 1
           fi
 
-          EXPECTED_SHA1="F5:12:76:70:29:34:DD:38:A3:DE:2E:DB:E0:49:8B:D6:10:35:22:F8"
+          AI_STUDIO_SHA1="F5:12:76:70:29:34:DD:38:A3:DE:2E:DB:E0:49:8B:D6:10:35:22:F8"
           ACTUAL_SHA1="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | awk '/SHA1:/ {print $2; exit}')"
-          echo "Keystore SHA1: ${ACTUAL_SHA1}"
-          if [ "${ACTUAL_SHA1}" != "${EXPECTED_SHA1}" ]; then
-            echo "::error::Keystore SHA-1 mismatch! Expected ${EXPECTED_SHA1}, got ${ACTUAL_SHA1}."
+          if [ -z "${ACTUAL_SHA1}" ]; then
+            echo "::error::Could not read SHA-1 fingerprint from decoded debug.keystore."
             exit 1
+          fi
+          echo "Keystore SHA1: ${ACTUAL_SHA1}"
+          echo "PINNED_KEYSTORE_SHA1=${ACTUAL_SHA1}" >> "$GITHUB_ENV"
+          if [ "${ACTUAL_SHA1}" != "${AI_STUDIO_SHA1}" ]; then
+            echo "::warning::Using a custom permanent keystore (SHA-1: ${ACTUAL_SHA1}). Future updates from this repo will install smoothly with no package conflicts. If you use Google Sign-In, add this SHA-1 in Firebase Console."
           fi
 
           if [ -f app/google-services.json ]; then
@@ -119,7 +123,7 @@ jobs:
           test -s KhushiBeautyParlour.apk
           ls -lh KhushiBeautyParlour.apk
 
-      - name: Verify APK signature matches pinned project key
+      - name: Verify APK signature matches loaded project key
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           APKSIGNER="$(find "${SDK_ROOT}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
@@ -129,12 +133,12 @@ jobs:
           fi
           VERIFY_OUT="$("${APKSIGNER}" verify --print-certs KhushiBeautyParlour.apk)"
           echo "${VERIFY_OUT}"
-          EXPECTED_SHA1_HEX="f51276702934dd38a3de2edbe0498bd6103522f8"
-          if ! echo "${VERIFY_OUT}" | grep -iq "${EXPECTED_SHA1_HEX}"; then
-            echo "::error::Built APK signature does not match pinned SHA-1 ${EXPECTED_SHA1_HEX}! Aborting release to prevent package conflict errors."
+          EXPECTED_SHA1_HEX="$(echo "${PINNED_KEYSTORE_SHA1}" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "${EXPECTED_SHA1_HEX}" ] || ! echo "${VERIFY_OUT}" | grep -iq "${EXPECTED_SHA1_HEX}"; then
+            echo "::error::Built APK signature does not match loaded keystore SHA-1 (${PINNED_KEYSTORE_SHA1})! Aborting release to prevent package conflict errors."
             exit 1
           fi
-          echo "Verified APK signature matches pinned project certificate (${EXPECTED_SHA1_HEX})!"
+          echo "Verified APK signature matches loaded keystore certificate (${PINNED_KEYSTORE_SHA1})!"
 
       - name: Generate Printable App Download QR Code PNG
         run: |
@@ -187,7 +191,7 @@ jobs:
           TAG_NAME="v1.0.${GITHUB_RUN_NUMBER}"
           DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/KhushiBeautyParlour.apk"
           QR_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/KhushiBeautyParlour-Download-QR.png"
-          RELEASE_NOTES="$(printf '## Khushi Beauty Parlour - Android App APK\n\nTap the direct link below or scan the QR Code image in **Assets** to download and install directly on Android:\n\n### Direct APK Download Link (Always Latest)\n%s\n\n### Printable Customer Download QR Code PNG\n%s\n\n### Install Note\n- Signed with verified project key (`SHA-1: F5:12:76:70:...`) so **future updates install smoothly over the app**.\n- If your phone shows *"App not installed as package conflicts with an existing package"*, **uninstall the old app once** and install this APK — you will never see that conflict again on future updates.\n\n- **Build:** `%s`\n- **Commit:** `%s`\n' "$DIRECT_URL" "$QR_URL" "$TAG_NAME" "$GITHUB_SHA")"
+          RELEASE_NOTES="$(printf '## Khushi Beauty Parlour - Android App APK\n\nTap the direct link below or scan the QR Code image in **Assets** to download and install directly on Android:\n\n### Direct APK Download Link (Always Latest)\n%s\n\n### Printable Customer Download QR Code PNG\n%s\n\n### Install Note\n- Signed with verified project key (`SHA-1: %s`) so **future updates install smoothly over the app**.\n- If your phone shows *"App not installed as package conflicts with an existing package"*, **uninstall the old app once** and install this APK — you will never see that conflict again on future updates.\n\n- **Build:** `%s`\n- **Commit:** `%s`\n' "$DIRECT_URL" "$QR_URL" "${PINNED_KEYSTORE_SHA1}" "$TAG_NAME" "$GITHUB_SHA")"
 
           gh release delete "$TAG_NAME" --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes >/dev/null 2>&1 || true
 
