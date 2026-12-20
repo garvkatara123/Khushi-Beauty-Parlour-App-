@@ -68,18 +68,27 @@ jobs:
             KEYSTORE_B64_SOURCE="GitHub Secret DEBUG_KEYSTORE_BASE64"
             KEYSTORE_B64_CONTENT="$DEBUG_KEYSTORE_BASE64_SECRET"
           else
-            echo "::error::Neither debug.keystore.base64 nor GitHub Secret DEBUG_KEYSTORE_BASE64 was found! Add DEBUG_KEYSTORE_BASE64 in GitHub Repo -> Settings -> Secrets and variables -> Actions (copy value from debug.keystore.base64 in AI Studio) so every APK shares the same signing key and never causes 'package conflicts'."
+            echo "::error::Neither debug.keystore.base64 nor GitHub Secret DEBUG_KEYSTORE_BASE64 was found! Add DEBUG_KEYSTORE_BASE64 in GitHub Repo -> Settings -> Secrets and variables -> Actions so every APK shares the same signing key and never causes 'package conflicts'."
             exit 1
           fi
 
-          if printf '%s' "$KEYSTORE_B64_CONTENT" | tr -d ' \t\r\n' | base64 -d > debug.keystore && \
-             keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
-            echo "Restored verified project debug.keystore from ${KEYSTORE_B64_SOURCE}"
-          else
-            echo "::error::Failed to decode ${KEYSTORE_B64_SOURCE}! Check that the full Base64 text of debug.keystore.base64 was saved without truncation."
+          CLEAN_B64="$(printf '%s' "$KEYSTORE_B64_CONTENT" | tr -d ' \t\r\n"'\''')"
+          echo "Loaded ${KEYSTORE_B64_SOURCE} (cleaned length: ${#CLEAN_B64} chars)"
+
+          # Safely decode base64 using Python (handles optional missing '=' padding and gives clear errors without exposing secret)
+          DECODE_ERR="$(CLEAN_B64="$CLEAN_B64" python3 -c 'import base64, os, sys; s = os.environ["CLEAN_B64"]; s += "=" * ((4 - len(s) % 4) % 4); raw = base64.b64decode(s, validate=True) if s else (_ for _ in ()).throw(ValueError("empty secret")); open("debug.keystore", "wb").write(raw); print(f"DECODED_BYTES={len(raw)}")' 2>&1)" || {
+            echo "::error::${KEYSTORE_B64_SOURCE} is not valid Base64 (${DECODE_ERR}). Save it cleanly via keystore_b64.txt (no terminal text, no spaces) and update DEBUG_KEYSTORE_BASE64."
             rm -f debug.keystore
             exit 1
-          fi
+          }
+          echo "Decoded keystore: ${DECODE_ERR}"
+
+          KEYTOOL_OUT="$(keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey 2>&1)" || {
+            echo "::error::Decoded keystore failed keytool check: ${KEYTOOL_OUT}. Make sure it was created with -storepass android -alias androiddebugkey and the FULL text was pasted."
+            rm -f debug.keystore
+            exit 1
+          }
+          echo "Restored verified project debug.keystore from ${KEYSTORE_B64_SOURCE}"
 
           AI_STUDIO_SHA1="F5:12:76:70:29:34:DD:38:A3:DE:2E:DB:E0:49:8B:D6:10:35:22:F8"
           ACTUAL_SHA1="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | awk '/SHA1:/ {print $2; exit}')"
