@@ -21,6 +21,7 @@ import com.example.data.firebase.FirestoreParlourDataSource
 import com.example.data.firebase.attemptAutoSignIn
 import com.example.data.firebase.authStateFlow
 import com.example.data.repository.ParlourRepository
+import com.example.ui.components.AppUpdateBottomSheetHost
 import com.example.ui.navigation.ParlourNavGraph
 import com.example.ui.theme.KhushiBeautyTheme
 import com.example.ui.viewmodel.ParlourViewModel
@@ -117,4 +118,7 @@ fun KhushiAppRoot() {
             ParlourRepository.getInstance().logout()
         }
     )
+
+    // Automatically check GitHub Releases on app open and show Update Now / Remind Later bottom sheet
+    AppUpdateBottomSheetHost(viewModel = parlourViewModel)
 }

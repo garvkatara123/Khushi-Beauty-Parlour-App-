@@ -274,7 +274,7 @@ fun AppDownloadQrSettingsCard(
                     feedbackError = null
                 },
                 label = { Text("Direct APK Download Link (https://...)") },
-                placeholder = { Text("https://github.com/user/repo/releases/latest/download/KhushiBeautyParlour.apk") },
+                placeholder = { Text("https://github.com/garvkatara123/Khushi-Beauty-Parlour-App-/releases/latest/download/KhushiBeautyParlour.apk") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -360,7 +360,7 @@ fun AppDownloadQrSettingsCard(
                             }
                         }
                         Text(
-                            text = "Customer phone camera se scan karega -> APK download hokar sidha Install option aayega.",
+                            text = "Scan -> direct APK download -> Install. (Agar kisi phone me purani copy ki wajah se 'package conflict' aaye, to purana app ek baar uninstall karke install karein — agli baar se seedha update hoga.)",
                             fontSize = 11.5.sp,
                             color = Color(0xFF5A4C51),
                             textAlign = TextAlign.Center

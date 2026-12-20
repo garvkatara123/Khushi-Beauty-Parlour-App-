@@ -59,8 +59,9 @@ def main():
     )
     poster.paste(qr_img, (qr_x, qr_y))
 
-    draw.text((w // 2, 962), "1. Scan with Phone Camera / Google Lens", fill="#4A3B40", font=hint_font, anchor="mm")
-    draw.text((w // 2, 1006), "2. Open downloaded APK & tap Install", fill="#7A6D72", font=hint_font, anchor="mm")
+    draw.text((w // 2, 954), "1. Scan with Camera / Google Lens -> APK Downloads", fill="#4A3B40", font=hint_font, anchor="mm")
+    draw.text((w // 2, 996), "2. Tap downloaded APK & press Install", fill="#4A3B40", font=hint_font, anchor="mm")
+    draw.text((w // 2, 1036), "(If 'package conflict' appears, uninstall old app once)", fill="#8E6E78", font=load_font(18), anchor="mm")
 
     poster.save(out_path)
     print(f"Generated {out_path} for {url}")

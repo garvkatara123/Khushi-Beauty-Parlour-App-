@@ -59,32 +59,28 @@ jobs:
             echo "Restored app/google-services.json from GitHub Secret."
           fi
 
-          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
-            if tr -d ' \t\r\n' < debug.keystore.base64 | base64 -d > debug.keystore && \
-               keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
-              echo "Restored verified project debug.keystore from debug.keystore.base64"
-            else
-              echo "::error::Failed to decode debug.keystore.base64! Refusing to generate a mismatched random key."
-              rm -f debug.keystore
-              exit 1
-            fi
+          if [ ! -f debug.keystore.base64 ]; then
+            echo "::error::debug.keystore.base64 is missing from repo! Refusing to generate a random signing key (that causes 'package conflicts' errors on phones)."
+            exit 1
           fi
 
-          if [ ! -f debug.keystore ]; then
-            echo "::warning::debug.keystore.base64 not found in repo; generating fallback CI debug.keystore."
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          rm -f debug.keystore
+          if tr -d ' \t\r\n' < debug.keystore.base64 | base64 -d > debug.keystore && \
+             keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+            echo "Restored verified project debug.keystore from debug.keystore.base64"
+          else
+            echo "::error::Failed to decode debug.keystore.base64! Refusing to generate a mismatched random key."
+            rm -f debug.keystore
+            exit 1
           fi
 
-          echo "Signing certificate fingerprint:"
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
+          EXPECTED_SHA1="F5:12:76:70:29:34:DD:38:A3:DE:2E:DB:E0:49:8B:D6:10:35:22:F8"
+          ACTUAL_SHA1="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | awk '/SHA1:/ {print $2; exit}')"
+          echo "Keystore SHA1: ${ACTUAL_SHA1}"
+          if [ "${ACTUAL_SHA1}" != "${EXPECTED_SHA1}" ]; then
+            echo "::error::Keystore SHA-1 mismatch! Expected ${EXPECTED_SHA1}, got ${ACTUAL_SHA1}."
+            exit 1
+          fi
 
           if [ -f app/google-services.json ]; then
             echo "Found app/google-services.json"
@@ -116,12 +112,56 @@ jobs:
           test -s KhushiBeautyParlour.apk
           ls -lh KhushiBeautyParlour.apk
 
+      - name: Verify APK signature matches pinned project key
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER="$(find "${SDK_ROOT}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "${APKSIGNER}" ]; then
+            echo "::error::apksigner not found in build-tools."
+            exit 1
+          fi
+          VERIFY_OUT="$("${APKSIGNER}" verify --print-certs KhushiBeautyParlour.apk)"
+          echo "${VERIFY_OUT}"
+          EXPECTED_SHA1_HEX="f51276702934dd38a3de2edbe0498bd6103522f8"
+          if ! echo "${VERIFY_OUT}" | grep -iq "${EXPECTED_SHA1_HEX}"; then
+            echo "::error::Built APK signature does not match pinned SHA-1 ${EXPECTED_SHA1_HEX}! Aborting release to prevent package conflict errors."
+            exit 1
+          fi
+          echo "Verified APK signature matches pinned project certificate (${EXPECTED_SHA1_HEX})!"
+
       - name: Generate Printable App Download QR Code PNG
         run: |
           DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/KhushiBeautyParlour.apk"
           python3 -m pip install --quiet qrcode pillow >/dev/null 2>&1 || true
           python3 scripts/generate_download_qr.py "$DIRECT_URL" "KhushiBeautyParlour-Download-QR.png" || true
           ls -lh KhushiBeautyParlour-Download-QR.png || true
+
+      - name: Generate latest-version.json for In-App Auto Update
+        run: |
+          APP_VERSION_CODE=$((GITHUB_RUN_NUMBER + 10))
+          APP_VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          TAG_NAME="v1.0.${GITHUB_RUN_NUMBER}"
+          DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/KhushiBeautyParlour.apk"
+          COMMIT_MSG="$(git log -1 --pretty=%s 2>/dev/null || echo 'Latest improvements and bug fixes')"
+          APP_VERSION_CODE="$APP_VERSION_CODE" \
+          APP_VERSION_NAME="$APP_VERSION_NAME" \
+          TAG_NAME="$TAG_NAME" \
+          DIRECT_URL="$DIRECT_URL" \
+          COMMIT_MSG="$COMMIT_MSG" \
+          python3 -c '
+          import json, os
+          data = {
+              "versionCode": int(os.environ["APP_VERSION_CODE"]),
+              "versionName": os.environ["APP_VERSION_NAME"],
+              "tagName": os.environ["TAG_NAME"],
+              "apkUrl": os.environ["DIRECT_URL"],
+              "releaseNotes": os.environ["COMMIT_MSG"].strip()[:240] or "Latest improvements and bug fixes",
+              "mandatory": False,
+          }
+          with open("latest-version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+          '
+          cat latest-version.json
 
       - name: Upload APK to Actions Artifacts
         uses: actions/upload-artifact@v4
@@ -130,6 +170,7 @@ jobs:
           path: |
             KhushiBeautyParlour.apk
             KhushiBeautyParlour-Download-QR.png
+            latest-version.json
           retention-days: 90
 
       - name: Publish APK & Download QR to GitHub Releases
@@ -139,25 +180,21 @@ jobs:
           TAG_NAME="v1.0.${GITHUB_RUN_NUMBER}"
           DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/KhushiBeautyParlour.apk"
           QR_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/KhushiBeautyParlour-Download-QR.png"
-          RELEASE_NOTES="$(printf '## Khushi Beauty Parlour - Android App APK\n\nTap the direct link below or scan the QR Code image in **Assets** to download and install on Android:\n\n### Direct APK Download Link (Always Latest)\n%s\n\n### Printable Customer Download QR Code PNG\n%s\n\n- **Build:** `%s`\n- **Commit:** `%s`\n' "$DIRECT_URL" "$QR_URL" "$TAG_NAME" "$GITHUB_SHA")"
+          RELEASE_NOTES="$(printf '## Khushi Beauty Parlour - Android App APK\n\nTap the direct link below or scan the QR Code image in **Assets** to download and install directly on Android:\n\n### Direct APK Download Link (Always Latest)\n%s\n\n### Printable Customer Download QR Code PNG\n%s\n\n### Install Note\n- Signed with verified project key (`SHA-1: F5:12:76:70:...`) so **future updates install smoothly over the app**.\n- If your phone shows *"App not installed as package conflicts with an existing package"*, **uninstall the old app once** and install this APK — you will never see that conflict again on future updates.\n\n- **Build:** `%s`\n- **Commit:** `%s`\n' "$DIRECT_URL" "$QR_URL" "$TAG_NAME" "$GITHUB_SHA")"
 
           gh release delete "$TAG_NAME" --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes >/dev/null 2>&1 || true
 
-          if [ -s KhushiBeautyParlour-Download-QR.png ]; then
-            gh release create "$TAG_NAME" KhushiBeautyParlour.apk KhushiBeautyParlour-Download-QR.png \
-              --repo "${GITHUB_REPOSITORY}" \
-              --target "${GITHUB_SHA}" \
-              --title "Khushi Beauty Parlour APK (${TAG_NAME})" \
-              --notes "$RELEASE_NOTES" \
-              --latest
-          else
-            gh release create "$TAG_NAME" KhushiBeautyParlour.apk \
-              --repo "${GITHUB_REPOSITORY}" \
-              --target "${GITHUB_SHA}" \
-              --title "Khushi Beauty Parlour APK (${TAG_NAME})" \
-              --notes "$RELEASE_NOTES" \
-              --latest
-          fi
+          ASSETS="KhushiBeautyParlour.apk"
+          [ -s KhushiBeautyParlour-Download-QR.png ] && ASSETS="$ASSETS KhushiBeautyParlour-Download-QR.png"
+          [ -s latest-version.json ] && ASSETS="$ASSETS latest-version.json"
+
+          # shellcheck disable=SC2086
+          gh release create "$TAG_NAME" $ASSETS \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" \
+            --title "Khushi Beauty Parlour APK (${TAG_NAME})" \
+            --notes "$RELEASE_NOTES" \
+            --latest
 
           {
             echo "## Khushi Beauty Parlour APK & QR Code Published!"
