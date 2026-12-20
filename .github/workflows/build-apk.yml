@@ -50,6 +50,7 @@ jobs:
       - name: Prepare signing keystore and environment files
         env:
           GOOGLE_SERVICES_JSON_SECRET: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          DEBUG_KEYSTORE_BASE64_SECRET: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           [ -f .env.example ] || touch .env.example
           [ -f .env ] || cp .env.example .env
@@ -59,17 +60,23 @@ jobs:
             echo "Restored app/google-services.json from GitHub Secret."
           fi
 
-          if [ ! -f debug.keystore.base64 ]; then
-            echo "::error::debug.keystore.base64 is missing from repo! Refusing to generate a random signing key (that causes 'package conflicts' errors on phones)."
+          rm -f debug.keystore
+          if [ -f debug.keystore.base64 ]; then
+            KEYSTORE_B64_SOURCE="repo file debug.keystore.base64"
+            KEYSTORE_B64_CONTENT="$(cat debug.keystore.base64)"
+          elif [ -n "$DEBUG_KEYSTORE_BASE64_SECRET" ]; then
+            KEYSTORE_B64_SOURCE="GitHub Secret DEBUG_KEYSTORE_BASE64"
+            KEYSTORE_B64_CONTENT="$DEBUG_KEYSTORE_BASE64_SECRET"
+          else
+            echo "::error::Neither debug.keystore.base64 nor GitHub Secret DEBUG_KEYSTORE_BASE64 was found! Add DEBUG_KEYSTORE_BASE64 in GitHub Repo -> Settings -> Secrets and variables -> Actions (copy value from debug.keystore.base64 in AI Studio) so every APK shares the same signing key and never causes 'package conflicts'."
             exit 1
           fi
 
-          rm -f debug.keystore
-          if tr -d ' \t\r\n' < debug.keystore.base64 | base64 -d > debug.keystore && \
+          if printf '%s' "$KEYSTORE_B64_CONTENT" | tr -d ' \t\r\n' | base64 -d > debug.keystore && \
              keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
-            echo "Restored verified project debug.keystore from debug.keystore.base64"
+            echo "Restored verified project debug.keystore from ${KEYSTORE_B64_SOURCE}"
           else
-            echo "::error::Failed to decode debug.keystore.base64! Refusing to generate a mismatched random key."
+            echo "::error::Failed to decode ${KEYSTORE_B64_SOURCE}! Check that the full Base64 text of debug.keystore.base64 was saved without truncation."
             rm -f debug.keystore
             exit 1
           fi

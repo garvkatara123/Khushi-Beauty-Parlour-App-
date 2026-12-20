@@ -84,13 +84,15 @@ fun CloudSyncBanner(
 
     LaunchedEffect(isConnected, credentialManager) {
         if (!isConnected && firebaseUser == null && credentialManager != null) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = {},
-                onUnauthenticated = {},
-                scope = scope
-            )
+            runCatching {
+                attemptAutoSignIn(
+                    context = context,
+                    credentialManager = credentialManager,
+                    onAuthSuccess = {},
+                    onUnauthenticated = {},
+                    scope = scope
+                )
+            }
         }
     }
 
